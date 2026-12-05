@@ -16,8 +16,8 @@ blocked_by: []
 branch: task/gugd-playlist-spotify
 worktree: /Users/paolocelestini/Developer/giovani-palo/.claude/worktrees/gugd-playlist-spotify
 session: f1234309-9864-4298-b6ad-5db07637877a
-stopped_at: "Spec v1 e mockup v1 (10 schermate in .claude/mockups/playlist-spotify/); review Codex BLOCKED: 12 punti (sync idempotente, stati moderazione, ripristini e tetto, OAuth, spam/429, ownership); policy Spotify III.8 sui minori da decidere"
-next: "Paolo decide minori/policy, contenuti non espliciti e privata; poi spec v2 con fix Codex, mockup v2 (attribuzione Spotify, link per brano, Segnala, Rifiutate, Per chi?), seconda review"
+stopped_at: "Spec v2 su branch; in corso: server (agente), mockup v2 (agente), seconda review Codex"
+next: Paolo approva mockup v2; client dopo il contratto del server; collaudo; deploy con conferma; Collega Spotify con Claudio
 verified: ""
 links: ["[docs/PLAYLIST_SPOTIFY.md", "docs/PROGRAMMA_A_MOMENTI.md]"]
 done_at:
