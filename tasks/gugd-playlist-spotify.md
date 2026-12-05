@@ -16,8 +16,8 @@ blocked_by: []
 branch: task/gugd-playlist-spotify
 worktree: /Users/paolocelestini/Developer/giovani-palo/.claude/worktrees/gugd-playlist-esistente
 session: f1234309-9864-4298-b6ad-5db07637877a
-stopped_at: "In produzione il 2026-12-05: secret SPOTIFY_TOKEN_KEY, rules e indici, 11 functions, hosting sw v52 con privacy aggiornata"
-next: "Playlist esistente (spec in docs/PLAYLIST_SPOTIFY.md, sezione Playlist esistente): implementazione, test, review, collaudo, deploy; poi Paolo collega la playlist del galà"
+stopped_at: "Playlist esistente: due giri di review (ora PASS), 302 test emulatori, collaudo browser; in main, deploy functions+hosting in attesa di conferma"
+next: "Conferma di Paolo per il deploy (11 functions + hosting sw v53, rules invariate); poi Paolo collega la playlist del galà dall'editor (Una che hai già) e prova"
 verified: "collaudo browser 390 px con emulatori e finto Spotify; deploy verificato (rules live = main, override indici, callable 401 strutturato, sw v52 e privacy live), 2026-12-05; non ancora con Spotify vero né Safari iOS"
 links: ["docs/PLAYLIST_SPOTIFY.md", "docs/PROGRAMMA_A_MOMENTI.md"]
 done_at:
@@ -56,3 +56,5 @@ Dopo la review (2026-12-05): trigger `onSpotifyConnected` provato nell'emulatore
 Non ancora provato: Spotify vero, Safari iOS, il ritentativo dopo backoff (nell'emulatore lo sweep pianificato non gira; coperto dai test).
 
 Produzione, 2026-12-05 (copia isolata di `d8a82da`): secret `SPOTIFY_TOKEN_KEY` versione 1; rules e indici (ruleset live uguale a `main`, override `playlistState.nextSyncAt` e `songReports.uid` presenti); 11 functions per nome (`playlistAdmin`, `playlistParticipant`, `spotifyConnect`, `onSpotifyConnected`, `onPlaylistMomentChanged`, `playlistSyncSweep`, `momentsAdmin`, `momentsParticipant`, `onMomentRegistrationChanged`, `onMomentsActivityDeleted`, `onMomentsUserDeleted`), callable senza login a 401 strutturato; hosting con service worker v52 e bundle servito uguale alla build, privacy con Spotify visibile su gugditalia.it/privacy.
+
+Playlist esistente, 2026-12-05: spec nella sezione "Playlist esistente" di `docs/PLAYLIST_SPOTIFY.md`; review indipendente BLOCKED due volte (useNewPlaylist interrotta, cache remota usata come verità, tetto aggirabile, caricamento infinito, voti dei brani del link invisibili), poi PASS; 302/302 emulatori, client verdi (accenti sull'Air), build ok. Collaudo browser 390 px con finto Spotify: link sbagliato e inesistente con errore sotto il campo, collegamento con nome e playlist non rinominata, 4 + 12 brani senza doppioni, vista ragazzi con i brani del link e "Ascolta su Spotify", "È già in playlist." senza scalare il tetto, togli e riproponi di un brano del sito che scala il tetto, "Aggiunta col link: si toglie da Spotify." in Gestisci.
