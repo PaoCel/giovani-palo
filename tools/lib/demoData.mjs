@@ -35,14 +35,33 @@ const DEMO_UNITS = [
  * Account con login del palo demo. `prefix` serve solo ai test, per seminare un
  * secondo set isolato accanto a quello vero (uid ed email cambiano, i nomi no).
  */
-export function demoAccounts(prefix = "demo") {
+export function demoAccounts(prefix = "demo", emailBase = "") {
+  const email = (alias, fallback) => demoAliasEmail(emailBase, alias) || fallback;
   return {
-    admin: { uid: `${prefix}-admin`, email: `admin.${prefix}@example.invalid`, firstName: "Elena", lastName: "Marchetti" },
-    leader: { uid: `${prefix}-leader`, email: `dirigente.${prefix}@example.invalid`, firstName: "Roberto", lastName: "Ferri" },
-    participant: { uid: `${prefix}-participant`, email: `partecipante.${prefix}@example.invalid`, firstName: "Sofia", lastName: "Bianchi" },
-    parent: { uid: `${prefix}-parent`, email: `genitore.${prefix}@example.invalid`, firstName: "Laura", lastName: "Conti" },
+    admin: { uid: `${prefix}-admin`, email: email("admin", `admin.${prefix}@example.invalid`), firstName: "Elena", lastName: "Marchetti" },
+    leader: { uid: `${prefix}-leader`, email: email("dirigente", `dirigente.${prefix}@example.invalid`), firstName: "Roberto", lastName: "Ferri" },
+    participant: { uid: `${prefix}-participant`, email: email("ragazzo", `partecipante.${prefix}@example.invalid`), firstName: "Sofia", lastName: "Bianchi" },
+    // Sotto i 14 anni: niente ricerca Spotify, scrive titolo e cantante.
+    youngster: { uid: `${prefix}-youngster`, email: email("ragazzo12", `ragazzo12.${prefix}@example.invalid`), firstName: "Nicolò", lastName: "Ferraro" },
+    parent: { uid: `${prefix}-parent`, email: email("genitore", `genitore.${prefix}@example.invalid`), firstName: "Laura", lastName: "Conti" },
   };
 }
+
+/**
+ * Alias "+ruolo" di una casella vera (DEMO_EMAIL_BASE, es. nome@gmail.com):
+ * reset password e mail della demo arrivano lì. Vuota = indirizzi .invalid.
+ */
+export function demoAliasEmail(emailBase, alias) {
+  const value = String(emailBase || "").trim().toLowerCase();
+  if (!value) return "";
+  const match = /^([a-z0-9._-]+)@([a-z0-9.-]+\.[a-z]{2,})$/u.exec(value);
+  if (!match) throw new Error("DEMO_EMAIL_BASE non valida: serve nome@dominio, senza +alias.");
+  return `${match[1]}+${alias}@${match[2]}`;
+}
+
+export const YOUNGSTER_BIRTH_DATE = "2014-06-10";
+export const GALA_ACTIVITY_ID = "gran-gala";
+export const GALA_MOMENT_ID = "playlist-gala";
 export const DEMO_ACCOUNTS = demoAccounts("demo");
 
 const demoChildren = (prefix) => [
@@ -242,8 +261,8 @@ export function registrationDoc({
  * Costruisce l'intero set di documenti (senza scrivere niente).
  * @returns {{ auth: Array, docs: Array<{path: string, data: object}>, summary: object, magicLink: string }}
  */
-export function buildDemoDataset({ today, parentEmail, appUrl, stakeId = DEMO_STAKE_ID, prefix = "demo", media = null }) {
-  const accounts = demoAccounts(prefix);
+export function buildDemoDataset({ today, parentEmail, appUrl, stakeId = DEMO_STAKE_ID, prefix = "demo", media = null, emailBase = "" }) {
+  const accounts = demoAccounts(prefix, emailBase);
   const CHILDREN = demoChildren(prefix);
   const magicToken = magicTokenFor(prefix);
   const base = new Date(`${today}T12:00:00.000Z`);
@@ -274,7 +293,7 @@ export function buildDemoDataset({ today, parentEmail, appUrl, stakeId = DEMO_ST
   for (const unit of units) add(`stakes/${stakeId}/units/${unit.id}`, buildUnitDocument({ ...unit, now }));
 
   // Account con login
-  const { admin, leader, participant, parent } = accounts;
+  const { admin, leader, participant, youngster, parent } = accounts;
   add(`users/${admin.uid}`, buildUserDocument({
     ...admin, role: "admin", stake, genderRoleCategory: "dirigente", birthDate: "1982-04-12", unit: aurora, now,
   }));
@@ -283,6 +302,9 @@ export function buildDemoDataset({ today, parentEmail, appUrl, stakeId = DEMO_ST
   }));
   add(`users/${participant.uid}`, buildUserDocument({
     ...participant, role: "participant", stake, genderRoleCategory: "giovane_donna", birthDate: "2011-03-14", unit: aurora, now,
+  }));
+  add(`users/${youngster.uid}`, buildUserDocument({
+    ...youngster, role: "participant", stake, genderRoleCategory: "giovane_uomo", birthDate: YOUNGSTER_BIRTH_DATE, unit: aurora, now,
   }));
   add(`users/${parent.uid}`, buildUserDocument({
     ...parent, role: "parent", stake, unit: aurora, city: "Roma", now,
@@ -427,8 +449,30 @@ export function buildDemoDataset({ today, parentEmail, appUrl, stakeId = DEMO_ST
     startDate: rome(45, 0),
     endDate: rome(46, 23, 59),
   };
+  // Gran galà: serata senza autorizzazione del genitore, con il momento
+  // playlist in bozza (lo crea seed-demo.mjs con l'handler vero del server).
+  const gala = {
+    ...activityBase,
+    title: "Gran galà",
+    description: "Serata di gala del palo: cena, musica e ballo. Dati sintetici di esempio.",
+    location: "Sala del palo",
+    program: "Cena alle 19:30, poi musica e ballo con la playlist proposta dai ragazzi.",
+    year: base.getUTCFullYear(),
+    activityType: "standard",
+    overnight: false,
+    requiresParentAuthorization: false,
+    requiresEmergencyContacts: false,
+    requiresMedicalNotes: false,
+    startDate: rome(42, 19),
+    endDate: rome(42, 23, 30),
+    registrationOpen: at(-7, 0),
+    registrationClose: at(38, 22),
+    maxParticipants: 80,
+    publishedMoments: 0,
+  };
   const activities = [
     { id: "viaggio-tempio", doc: trip },
+    { id: GALA_ACTIVITY_ID, doc: gala },
     { id: "campeggio-estivo", doc: camp },
     { id: "serata-giochi", doc: announcedGames },
     { id: "pizza-inizio-anno", doc: announcedPizza },
@@ -512,6 +556,26 @@ export function buildDemoDataset({ today, parentEmail, appUrl, stakeId = DEMO_ST
     answers: { transportMode: "Vengo con la mia famiglia", photoInternalConsent: true },
     parentAuthorization: authorizedState({ ...genitoreSintetico, now: at(-8), ...consentMix(0) }),
     createdAt: at(-9),
+  }));
+
+  // Gran galà: Sofia (15 anni), Nicolò (12) e Matteo iscritto dalla mamma;
+  // Chiara no, così il genitore prova l'iscrizione e poi la playlist.
+  const galaAuthenticated = [
+    { person: { ...participant, gender: "giovane_donna", birthDate: "2011-03-14", unit: aurora }, createdAt: at(-6) },
+    { person: { ...youngster, gender: "giovane_uomo", birthDate: YOUNGSTER_BIRTH_DATE, unit: aurora }, createdAt: at(-5) },
+    ...youth.slice(0, 10).map((person, index) => ({ person, createdAt: at(-6 + (index % 5)) })),
+  ];
+  for (const { person, createdAt } of galaAuthenticated) {
+    reg(GALA_ACTIVITY_ID, `user_${person.uid}`, registrationDoc({
+      firstName: person.firstName, lastName: person.lastName, genderRoleCategory: person.gender,
+      birthDate: person.birthDate, unit: person.unit, status: "confirmed", mode: "authenticated", userId: person.uid,
+      answers: {}, createdAt,
+    }));
+  }
+  reg(GALA_ACTIVITY_ID, `child_${parent.uid}_${matteo.id}`, registrationDoc({
+    firstName: matteo.firstName, lastName: matteo.lastName, genderRoleCategory: matteo.gender,
+    birthDate: matteo.birthDate, unit: aurora, status: "confirmed", mode: "parent",
+    parentUid: parent.uid, childId: matteo.id, answers: {}, createdAt: at(-4),
   }));
 
   youth.forEach((person, index) => {
@@ -1032,16 +1096,16 @@ export async function attachSignedConsentPdfs(docs, { bucket, stakeId }) {
 
 export async function seedDemo(
   { db, auth },
-  { today, parentEmail, appUrl, password, apply, settleAlertsMs = 6000, keepAlerts = false, stakeId = DEMO_STAKE_ID, prefix = "demo", media = null },
+  { today, parentEmail, appUrl, password, apply, settleAlertsMs = 6000, keepAlerts = false, stakeId = DEMO_STAKE_ID, prefix = "demo", media = null, emailBase = "" },
 ) {
-  const accounts = demoAccounts(prefix);
+  const accounts = demoAccounts(prefix, emailBase);
   // `media` = { bucket, baseUrl, runId? }: con il bucket la galleria ha i file.
   // runId nuovo a ogni giro: un mediaId cancellato lascia una tombstone
   // (mediaLifecycle) che cancellerebbe anche i file ricaricati con lo stesso id.
   const mediaInput = media?.bucket
     ? { bucketName: media.bucket.name, baseUrl: media.baseUrl, runId: media.runId || (apply ? Date.now().toString(36) : null) }
     : null;
-  const dataset = buildDemoDataset({ today, parentEmail, appUrl, stakeId, prefix, media: mediaInput });
+  const dataset = buildDemoDataset({ today, parentEmail, appUrl, stakeId, prefix, media: mediaInput, emailBase });
   if (!apply) return { applied: false, ...dataset };
 
   for (const account of Object.values(accounts)) {

@@ -121,10 +121,15 @@ node tools/create-stake.mjs --project <id> --id palo-napoli --name "Palo di Napo
 ## Seed demo (4 ruoli)
 
 `tools/seed-demo.mjs` scrive il palo `palo-demo` con admin, dirigente di unità,
-partecipante e genitore (2 figli: uno già autorizzato, uno in attesa per
-provare "Autorizza ora" e il link di firma), 3 attività e 40 iscrizioni: viaggio
-futuro con piano stanze pubblicato, campeggio futuro, campeggio concluso con
-galleria, pattuglie, comitati, staff e sondaggio; più i post della home. Il nome
+partecipante (Sofia, 15 anni), ragazzo sotto i 14 anni (Nicolò, 12) e genitore
+(2 figli: uno già autorizzato, uno in attesa per provare "Autorizza ora" e il
+link di firma), le attività e le iscrizioni: viaggio futuro con piano stanze
+pubblicato, Gran galà (senza autorizzazione del genitore, Sofia, Nicolò e
+Matteo iscritti, Chiara no) con il momento playlist in bozza, campeggio futuro,
+campeggio concluso con galleria, pattuglie, comitati, staff e sondaggio, tre
+annunciate; più i post della home. La bozza della playlist la scrive
+l'handler vero di `playlistAdmin` (se esiste già resta com'è): pubblicarla crea
+la playlist sull'account Spotify collegato da `/admin/spotify`. Il nome
 del campeggio segue la stagione delle date. Le immagini della galleria sono
 illustrazioni senza persone in `tools/demo-media` (rigenerabili con
 `python3 tools/demo-media/generate.py`), caricate su Storage a ogni seed con
@@ -155,7 +160,13 @@ gcloud iam service-accounts keys delete <KEY_ID> --iam-account $SA \
 ```
 
 `~/.config/giovani-palo-demo.env` (permessi 600, fuori dal repo) contiene
-`DEMO_PASSWORD` e `DEMO_PARENT_EMAIL`; `node --env-file` lo legge senza passare dalla
+`DEMO_PASSWORD` e `DEMO_EMAIL_BASE` (una casella vera, `nome@dominio`): gli
+account diventano `nome+admin`, `+dirigente`, `+ragazzo`, `+ragazzo12` e
+`+genitore`, così reset password e mail arrivano. `DEMO_PARENT_EMAIL`, se
+presente, vince sull'alias `+genitore` per le copie firmate. Ogni alias che
+deve ricevere mail Brevo va anche in `EMAIL_ALLOWLIST` (più `+nuovo`, `+nuovo2`,
+`+nuovo3` per le registrazioni di prova); il reset password parte da Firebase
+Auth e non passa dall'allowlist. `node --env-file` legge il file senza passare dalla
 shell. Ultimo seed su staging: 2026-11-05 (`--today 2026-11-05`, 40 iscrizioni, 8
 media, piano tende del campeggio concluso, 38 moduli firmati con PDF). La chiave appena creata può dare `UNAUTHENTICATED` per un minuto:
 si aspetta e si ritenta. Test: `functions/tests/demoSeedContentEmulator.test.mjs`
@@ -166,10 +177,10 @@ dei trigger).
 
 `--reset` cancella tutto il palo demo (documenti, profili e account Auth con
 `stakeId` demo, token, cache firme dei genitori demo, prefissi Storage del palo).
-Login: `admin|dirigente|partecipante|genitore.demo@example.invalid`; password
+Login senza `DEMO_EMAIL_BASE`: `admin|dirigente|partecipante|ragazzo12|genitore.demo@example.invalid`; password
 `Demo-2026!` solo negli emulatori, altrove `DEMO_PASSWORD` (min 12 caratteri).
-`DEMO_PARENT_EMAIL` è l'unica casella vera (copia firmata del modulo) e deve
-stare in `EMAIL_ALLOWLIST` di staging.
+La casella del genitore (copia firmata del modulo) deve stare in
+`EMAIL_ALLOWLIST` di staging.
 
 ## Rischi noti, non ancora chiusi
 

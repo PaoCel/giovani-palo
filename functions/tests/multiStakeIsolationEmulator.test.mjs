@@ -1839,13 +1839,13 @@ describe("dati demo: forma dei documenti", () => {
     assert.equal(other.docs.length, dataset.docs.length, "stessa forma");
     const text = JSON.stringify(other.docs);
     assert.ok(!text.includes(DEMO_STAKE_ID), "nessun riferimento al palo demo");
-    assert.ok(!/(?<![a-z0-9])demo-(admin|leader|participant|parent|youth|child|magic)/.test(text), "nessun uid o id figlio di default");
+    assert.ok(!/(?<![a-z0-9])demo-(admin|leader|participant|youngster|parent|youth|child|magic)/.test(text), "nessun uid o id figlio di default");
     assert.ok(!text.includes(sha256(MATTEO_MAGIC_TOKEN)), "il token magic-link è diverso");
     assert.notEqual(other.magicLink, dataset.magicLink);
     const accounts = demoAccounts(otherPrefix);
     assert.deepEqual(
       Object.values(accounts).map((account) => account.uid),
-      [`${otherPrefix}-admin`, `${otherPrefix}-leader`, `${otherPrefix}-participant`, `${otherPrefix}-parent`],
+      [`${otherPrefix}-admin`, `${otherPrefix}-leader`, `${otherPrefix}-participant`, `${otherPrefix}-youngster`, `${otherPrefix}-parent`],
     );
     assert.deepEqual(other.summary.logins, Object.values(accounts).map((account) => account.email));
     assert.deepEqual(demoAccounts(), DEMO_ACCOUNTS);
@@ -1977,6 +1977,8 @@ describe("dati demo: palo seminato con seedDemo contro rules e callable", () => 
         `${viaggio}/registrations/child_${parentUid}_${prefix}-child-chiara`,
         // Chiara è anche al campeggio concluso (galleria, pattuglie, sondaggio).
         `stakes/${copyStakeId}/activities/campeggio-autunno/registrations/child_${parentUid}_${prefix}-child-chiara`,
+        // Matteo è iscritto al gran galà; Chiara no (il genitore prova l'iscrizione).
+        `stakes/${copyStakeId}/activities/gran-gala/registrations/child_${parentUid}_${prefix}-child-matteo`,
       ].sort(),
     );
   });
@@ -2000,7 +2002,7 @@ describe("dati demo: palo seminato con seedDemo contro rules e callable", () => 
   test("l'admin demo elenca attività e iscrizioni del proprio palo ma non del palo A", async () => {
     const { db } = clients.admin;
     const activityCount = docs.filter((entry) => /^stakes\/[^/]+\/activities\/[^/]+$/.test(entry.path)).length;
-    assert.equal(activityCount, 6, "viaggio, campeggio estivo, campeggio concluso e tre annunciate");
+    assert.equal(activityCount, 7, "viaggio, gran galà, campeggio estivo, campeggio concluso e tre annunciate");
     assert.equal((await listAll(db, `stakes/${copyStakeId}/activities`)).size, activityCount);
     const expected = registrationDocs.filter((entry) => entry.path.startsWith(`${viaggio}/`)).length;
     assert.equal((await listAll(db, `${viaggio}/registrations`)).size, expected);
