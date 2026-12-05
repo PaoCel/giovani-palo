@@ -278,9 +278,11 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
       )
         throw new StaleWorker("generation");
     };
-    // Whether this pass wrote to Spotify: the finish then stamps
-    // `remoteChangedAt`, so a remote tracklist read before it is not trusted.
-    let wrote = false;
+    // Every write to Spotify is stamped in `remoteChangedAt`, before and
+    // after (also when it fails or its answer is lost): a remote tracklist
+    // read before the stamp is not trusted (views read it again).
+    const stampRemote = () =>
+      stateRef.update({ remoteChangedAt: Timestamp.fromDate(clock()) }).catch(() => {});
     try {
       for (let loop = 0; loop < MAX_LOOPS; loop += 1) {
         const momentSnap = await momentRef.get();
@@ -351,7 +353,7 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
             await guard(generation);
             const opRef = momentRef.collection("syncOps").doc(randomUUID());
             await opRef.set({ type, trackIds: part, generation, fence: lease.fence, status: "inflight", createdAt: Timestamp.fromDate(clock()) });
-            wrote = true;
+            await stampRemote();
             try {
               if (type === "remove") await spotify.removeItems(token, pl.spotifyPlaylistId, part.map(uriOf));
               else await spotify.addItems(token, pl.spotifyPlaylistId, part.map(uriOf));
@@ -359,6 +361,7 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
               // The cached tracklist of this instance is no longer true (even
               // when the answer is lost, the write may have landed).
               spotify.forgetPlaylist?.(pl.spotifyPlaylistId);
+              await stampRemote();
             }
             for (const id of part) {
               const ref = momentRef.collection("managedUris").doc(id);
@@ -405,7 +408,6 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
               syncState: "ok",
               syncError: null,
               nextSyncAt: null,
-              ...(wrote ? { remoteChangedAt: Timestamp.fromDate(clock()) } : {}),
             },
             { merge: true },
           );

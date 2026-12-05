@@ -720,7 +720,8 @@ export function PlaylistManageModal({
   const songs = view?.songs ?? [];
   const lists: Record<Tab, ManageSong[]> = {
     playlist: songs.filter((song) => song.inPlaylist),
-    pending: songs.filter((song) => song.decision === "pending"),
+    // Un brano messo col link è già su Spotify: sta solo nella scheda playlist.
+    pending: songs.filter((song) => song.decision === "pending" && !song.fromLink),
     rejected: songs.filter((song) => song.decision === "rejected"),
     removed: songs.filter((song) => song.decision === "removed"),
   };

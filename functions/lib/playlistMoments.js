@@ -196,7 +196,7 @@ async function buildParticipantView(reader, { momentRef, moment, allowedRegistra
     source,
     // false while the tracks added through the Spotify link are unknown (the
     // context never calls Spotify): the client must not say "no songs yet".
-    remoteLoaded: source === "created",
+    remoteLoaded: source === "created" || privateOnly,
     maxPerPerson: max,
     openToParticipants: pl.openToParticipants === true,
     spotifyUrl: pl.openToParticipants === true ? pl.spotifyUrl || null : null,
@@ -342,6 +342,7 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
   const connection = connectionView(integ, clock());
   const songs = songDocs.map((d) => {
     const s = d.data();
+    const fromLink = !!remoteIds && remoteIds.has(d.id) && !managed.has(d.id);
     return {
       trackId: d.id,
       title: s.title,
@@ -351,14 +352,16 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
       decision: s.decision,
       decisionPrevious: s.decisionPrevious || null,
       reproposed: s.reproposed === true,
-      inPlaylist: s.inPlaylist === true,
+      // A track added through the link is in the playlist while it is on
+      // Spotify, whatever the app wants: its +1s show in the playlist tab.
+      inPlaylist: s.inPlaylist === true || (fromLink && core.countsTowardCap(s.decision)),
       durationMs: s.durationMs ?? null,
       supporters: s.supporters || 0,
       supporterList: supportersOf.get(d.id) || [],
       reportCount: s.reportCount || 0,
       revision: s.revision || 0,
       cover: null,
-      fromLink: !!remoteIds && remoteIds.has(d.id) && !managed.has(d.id),
+      fromLink,
     };
   });
   if (remote) {
@@ -1062,9 +1065,21 @@ function createPlaylistParticipant(deps) {
     if (remote && (v.remoteChangedAt ?? -Infinity) > remote.fetchedAt) remote = await remoteTracks(deps, { stakeId, playlistId, fresh: true });
     if (!remote) return;
     const wanted = new Set(v.songs.map((s) => s.trackId));
-    const managed = await managedOf(momentRef, playlistId);
+    // Songs the app does not want (supported only by exempt +1s, or out):
+    // a link row shows the votes of its song.
+    const [managed, unwanted] = await Promise.all([
+      managedOf(momentRef, playlistId),
+      readAll(plainReader(db), momentRef.collection("songs").where("inPlaylist", "==", false), core.MAX_PLAYLIST_SONGS).catch(() => []),
+    ]);
+    const votes = new Map(
+      unwanted.filter((d) => core.countsTowardCap(d.data().decision)).map((d) => [d.id, d.data().supporters || 0]),
+    );
     const hide = new Set([...managed].filter((id) => !wanted.has(id)));
-    v.songs = core.mergeRemoteTracklist(v.songs, remote.items, { mineOf: (id) => v.mineBy.get(id) || [], hide });
+    v.songs = core.mergeRemoteTracklist(v.songs, remote.items, {
+      mineOf: (id) => v.mineBy.get(id) || [],
+      supportersOf: (id) => votes.get(id) || 0,
+      hide,
+    });
     const onSpotify = new Set(v.songs.map((s) => s.trackId));
     for (const e of v.mine) if (v.exemptMine.has(e.entryId) && e.inPlaylist && !onSpotify.has(e.trackId)) e.inPlaylist = false;
     v.remoteLoaded = true;
@@ -1217,13 +1232,13 @@ function createPlaylistParticipant(deps) {
     if (!has(fresh) || fresh.fetchedAt < checkedAt) return null;
     return { playlistId, checkedAt };
   }
-  // Same check inside the transaction: same playlist, still not managed, and
-  // the song not changed since the check (a sync may have moved it).
-  async function linkStillHolds(tx, base, link, song, trackId) {
+  // Same check inside the transaction: same playlist and still not managed.
+  // Other +1s on the same track (or a retry of this transaction) do not
+  // matter: the app puts a track there only through `managedUris`.
+  async function linkStillHolds(tx, base, link, trackId) {
     if (!link) return false;
     const pl = base.moment.playlist || {};
     if (core.playlistSource(pl) !== "existing" || pl.spotifyPlaylistId !== link.playlistId) return false;
-    if (song && (millisOf(song.updatedAt) ?? Infinity) > link.checkedAt) return false;
     const managedSnap = await tx.get(base.momentRef.collection("managedUris").doc(trackId));
     return !managedFor(managedSnap, link.playlistId);
   }
@@ -1259,7 +1274,7 @@ function createPlaylistParticipant(deps) {
       if (!song && !meta) throw new HttpsError("aborted", "Riprova.");
       // Added through the link (re-checked here): the proposal is a +1 that
       // never uses the cap and never makes the app want the track.
-      const alreadyInPlaylist = await linkStillHolds(tx, base, link, song, input.trackId);
+      const alreadyInPlaylist = await linkStillHolds(tx, base, link, input.trackId);
       if (!alreadyInPlaylist) await assertCap(tx, base, input.registrationId);
       const outcome = core.proposalOutcome(song, (song || meta).explicit === true);
       const ts = Timestamp.fromDate(now);

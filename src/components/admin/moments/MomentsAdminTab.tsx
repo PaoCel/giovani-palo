@@ -788,9 +788,32 @@ export function MomentsAdminTab({
                       });
                     }}
                     onFailed={() => {
-                      void load().catch(() => {
-                        if (mounted.current) setError(MOMENTI.salvatoDaRicaricare);
-                      });
+                      // Un'azione fallita può aver già cambiato la playlist sul
+                      // server (useNewPlaylist interrotto): se è cambiata, il
+                      // modulo prende la revisione nuova, così Salva non va in
+                      // conflitto con la propria azione.
+                      const before = currentEditorMoment?.playlist;
+                      void load()
+                        .then((reloaded) => {
+                          const found = reloaded.find((item) => item.id === editor.momentId);
+                          const after = found?.playlist;
+                          if (
+                            !found ||
+                            !mounted.current ||
+                            (after?.source === before?.source &&
+                              after?.hasPlaylist === before?.hasPlaylist &&
+                              after?.existingName === before?.existingName)
+                          )
+                            return;
+                          setEditor((previous) =>
+                            previous && previous.momentId === found.id
+                              ? { ...previous, revision: found.revision }
+                              : previous,
+                          );
+                        })
+                        .catch(() => {
+                          if (mounted.current) setError(MOMENTI.salvatoDaRicaricare);
+                        });
                     }}
                   />
                 </div>

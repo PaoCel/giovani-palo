@@ -215,9 +215,10 @@ function computeSyncDiff({ desired, remote, managed, claim = true }) {
 // wanted but not synced yet. `appSongs` are the app's wanted rows (already
 // sorted); `remoteItems` come from the remote read and never carry who added
 // them. A remote track without an app row is `fromLink`: no actions on it
-// except the viewer's own (`mineOf`). `hide` lists remote tracks the read may
+// except the viewer's own (`mineOf`); its votes (`supportersOf`) are the +1s
+// of exempt proposals. `hide` lists remote tracks the read may
 // show only because it is older than the app's last change.
-function mergeRemoteTracklist(appSongs, remoteItems, { mineOf = () => [], hide = new Set() } = {}) {
+function mergeRemoteTracklist(appSongs, remoteItems, { mineOf = () => [], supportersOf = () => 0, hide = new Set() } = {}) {
   const byId = new Map(appSongs.map((s) => [s.trackId, s]));
   const seen = new Set();
   const out = [];
@@ -237,7 +238,7 @@ function mergeRemoteTracklist(appSongs, remoteItems, { mineOf = () => [], hide =
       explicit: item.explicit === true,
       spotifyUrl: `https://open.spotify.com/track/${item.trackId}`,
       durationMs: Number.isFinite(item.durationMs) ? item.durationMs : null,
-      supporters: 0,
+      supporters: supportersOf(item.trackId),
       mine: [...mineOf(item.trackId)],
       reportedByMe: false,
       cover: item.cover || null,
