@@ -1,7 +1,7 @@
 ---
 id: gugd-playlist-spotify
 title: Playlist Spotify come momento dell'attività (gran galà)
-status: needs-paolo
+status: in-progress
 impact: 2
 urgency: 3
 effort: L
@@ -12,12 +12,12 @@ opened: 2026-12-05
 started_at: 2026-12-05
 touched: 2026-12-05
 due: 2027-01-10
-blocked_by: ["decisione: Paolo collega Spotify con Claudio e prova la playlist"]
-branch:
-worktree:
+blocked_by: []
+branch: task/gugd-playlist-spotify
+worktree: /Users/paolocelestini/Developer/giovani-palo/.claude/worktrees/gugd-playlist-esistente
 session: f1234309-9864-4298-b6ad-5db07637877a
 stopped_at: "In produzione il 2026-12-05: secret SPOTIFY_TOKEN_KEY, rules e indici, 11 functions, hosting sw v52 con privacy aggiornata"
-next: "Paolo con Claudio: Collega Spotify dall'editor attività, playlist di prova, poi quella del galà; poi Safari su iPhone"
+next: "Playlist esistente (spec in docs/PLAYLIST_SPOTIFY.md, sezione Playlist esistente): implementazione, test, review, collaudo, deploy; poi Paolo collega la playlist del galà"
 verified: "collaudo browser 390 px con emulatori e finto Spotify; deploy verificato (rules live = main, override indici, callable 401 strutturato, sw v52 e privacy live), 2026-12-05; non ancora con Spotify vero né Safari iOS"
 links: ["docs/PLAYLIST_SPOTIFY.md", "docs/PROGRAMMA_A_MOMENTI.md"]
 done_at:

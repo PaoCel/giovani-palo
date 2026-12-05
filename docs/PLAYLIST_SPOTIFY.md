@@ -430,3 +430,106 @@ review diventano test (crash controllati, concorrenza, cambio account).
 - **`finish`** restituisce `returnTo` (quello di `start`): serve quando il
   browser che torna da Spotify non ha più il ritorno in sessionStorage.
   (Review indipendente e collaudo, 2026-12-05.)
+
+## Playlist esistente (2026-12-05, dopo il collegamento in produzione)
+
+Claudio ha già una playlist "Galà Giovani Palo Roma Est 2027" (pubblica, con
+14 collaboratori che aggiungono brani dal link di Spotify). Il momento "Gran
+Gala 2027" in produzione è in bozza e non ha ancora creato nessuna playlist.
+
+### Decisioni (Paolo, 2026-12-05)
+
+| Tema | Decisione |
+| --- | --- |
+| Playlist | l'admin può usare una playlist che ha già (incolla il link) invece di farne creare una nuova |
+| Vista ragazzi | mostra **tutta** la playlist di Spotify, anche i brani messi col link (copertina, titolo, artisti, mai chi li ha aggiunti) |
+| Canzone che c'è già | non consuma il tetto di chi la propone, ma la richiesta viene registrata (+1 sostenitore: ai dirigenti serve per vedere le più gettonate); su Spotify resta una copia sola; al ragazzo "È già in playlist." Vale per i brani messi col link e per quelli già in playlist dal sito |
+| "Ascolta su Spotify" | con una playlist esistente compare **subito** (`openToParticipants: true` quando la si collega; il dirigente può sempre chiuderla) |
+
+Eccezione esplicita a "Mai `collaborative`" e a `public: false`: la playlist
+esistente è di Claudio e resta com'è. L'app non ne cambia **mai** nome,
+descrizione, visibilità o collaboratori.
+
+### Server
+
+Campo nuovo sul momento: `playlist.source` (`"created"` | `"existing"`,
+assente = `"created"` per i momenti già salvati) e `playlist.existingName`
+(nome letto da Spotify al collegamento, solo per mostrarlo all'admin).
+Allowlist e validazione aggiornate ovunque si scrive `playlist`.
+
+`playlistAdmin`, azioni nuove (stesso stile delle altre: `expectedRevision`,
+`requestId`, admin del palo ricontrollato):
+- `useExistingPlaylist({momentId, expectedRevision, link, requestId})`.
+  Link accettati: `https://open.spotify.com/playlist/{id}` (anche con
+  `/intl-xx/` e query `?si=…`), `spotify:playlist:{id}`; `id` =
+  `[A-Za-z0-9]{22}`; altro ⇒ `invalid-argument` "Incolla il link di una
+  playlist di Spotify.". Spotify deve essere collegato. `GET
+  /v1/playlists/{id}` con il token del palo: 404 ⇒ `failed-precondition`
+  reason `playlist_not_found` "Non trovo questa playlist su Spotify: controlla
+  il link."; `owner.id !== integration.accountId` ⇒ `failed-precondition`
+  reason `playlist_not_owned` "La playlist deve essere dell'account Spotify
+  collegato.". Poi scrive `spotifyPlaylistId`, `spotifyUrl`
+  (`https://open.spotify.com/playlist/{id}`), `accountId`, `source:
+  "existing"`, `existingName`, `creationRequestId: null`,
+  `openToParticipants: true`, `revision + 1`, e incrementa `desiredRevision`
+  (la sync aggiunge le proposte già fatte). Vale in bozza e da pubblicato.
+  Stesso id già collegato ⇒ nessuna scrittura, stessa risposta.
+- `useNewPlaylist({momentId, expectedRevision, requestId})`: solo con
+  `source: "existing"`. Toglie id, url, account, `existingName`, rimette
+  `source: "created"` e `openToParticipants: false`; se il momento è
+  pubblicato crea subito la playlist nuova (`ensureSpotifyPlaylist`), in
+  bozza la crea la pubblicazione come oggi. I brani già aggiunti restano nella
+  playlist di prima (la generazione cambia, `managedUris` riparte).
+- Pubblicare con `source: "existing"` non crea niente (ramo `reuse` già
+  esistente). Cambio di account con playlist esistente: stesso banner
+  `account_changed`; oltre a "Crea nuova playlist" l'admin può collegarne
+  un'altra con `useExistingPlaylist`.
+
+Sync (`playlistSync.js`) con `source: "existing"`:
+- mai `updatePlaylist` (niente rinomina né descrizione);
+- `toClaim` vuoto: un brano che c'è già su Spotify e non è in `managedUris`
+  non diventa dell'app, quindi togliere la proposta dall'app non lo toglie da
+  Spotify. Restano dell'app solo i brani che l'app ha aggiunto
+  (`managedUris`, compresi gli inflight riconciliati);
+- rimozioni come oggi, solo `managedUris`. Limite noto e accettato: la DELETE
+  di Spotify toglie tutte le copie di un URI, quindi se qualcuno col link ha
+  aggiunto lo stesso brano che l'app gestisce, togliere quello dell'app toglie
+  anche la copia del link; lo stesso vale per la deduplica dei doppioni.
+
+Brani remoti (vista ragazzi e "Gestisci"): la lettura `GET items` che oggi
+serve solo per le copertine (cache server 10 minuti per playlist) conserva
+per ogni item `trackId`, `title`, `artists`, `cover`, `explicit`,
+`durationMs`, nell'ordine di Spotify, mai `added_by`. Ordine della tracklist:
+quello di Spotify, poi i brani dell'app desiderati e non ancora sincronizzati.
+Un brano è "in playlist" se è nella lettura remota oppure è desiderato
+dall'app. Ai ragazzi nessun nome; i brani solo-link non hanno azioni
+(nessun "Togli", nessuna "Segnala": la segnalazione richiede il documento
+`songs`). Con `source: "created"` la vista resta quella di oggi.
+
+`proposeSong`: se il brano è già in playlist (lettura remota, cache ammessa,
+oppure `songs/{trackId}` già in playlist dal sito) l'entry nasce con
+`capExempt: true` e la risposta ha `alreadyInPlaylist: true`. Il tetto conta
+solo le entries attive senza `capExempt`. La decisione del documento `songs`
+segue le regole di sempre (`explicit` ⇒ `pending`): se un brano messo col
+link poi sparisce da Spotify, la sync lo rimette solo se la decisione lo
+vuole in playlist. `undoWithdraw`/ripristini mantengono `capExempt` dell'entry.
+
+"Gestisci": per ogni canzone `fromLink: true` quando è nella lettura remota e
+non in `managedUris`; per queste niente "Rimuovi", al suo posto la nota
+"Aggiunta col link: si toglie da Spotify.". Ordinamento per sostenitori
+invariato (le più gettonate in alto).
+
+### Client
+
+- Editor del momento playlist (dove c'è "Canzoni a testa"): blocco "Playlist
+  su Spotify" con due scelte, "Nuova playlist" (oggi) e "Una che hai già"
+  (campo link + "Usa questa playlist"). Collegata: nome (`existingName`),
+  attribuzione Spotify, "Cambia" (nuovo link) e "Usa una nuova" (conferma
+  "Le canzoni già aggiunte dal sito restano nella playlist di adesso.").
+  Errori `playlist_not_found` e `playlist_not_owned` sotto il campo.
+- Pagina playlist dei ragazzi: tracklist completa come sopra; meta "N brani"
+  sul totale; finché la lettura remota non è arrivata niente "Ancora nessuna
+  canzone" con `source: "existing"`; toast "È già in playlist." con
+  `alreadyInPlaylist`.
+- Pagina privacy: "in una playlist dell'account Spotify del palo" (non più
+  "privata").
