@@ -178,32 +178,35 @@ test("3. sync su playlist esistente: aggiunge le proposte, non rinomina, non toc
   assert.equal(fake.count("updatePlaylist"), updates);
 });
 
-test("4. tetto: i brani già in playlist non lo consumano ma contano come sostegno", async () => {
+test("4. tetto: l'esenzione vale solo per i brani messi col link; quelli messi dal sito consumano il tetto", async () => {
   const { a, m, reg, regs, pid } = await setupExisting({ maxPerPerson: 2, trackIds: [tid(10)], who: [TEEN, TEEN2] });
   const reg2 = regs[TEEN2.uid];
-  // un altro ragazzo mette un brano dal sito: da ora è "già in playlist" anche per chi viene dopo
+  // un altro ragazzo mette un brano dal sito: per chi viene dopo NON è "del link"
   await h.propose(TEEN2, a, m, reg2, tid(5));
   await h.propose(TEEN, a, m, reg, tid(1));
   await h.propose(TEEN, a, m, reg, tid(2));
   const seeded = await h.propose(TEEN, a, m, reg, tid(10));
   assert.equal(seeded.alreadyInPlaylist, true); // FORMA DA CONFERMARE: campo al primo livello della risposta
   assert.equal((await h.entry(a, m, `${reg}__${tid(10)}`)).capExempt, true);
-  assert.equal((await h.entry(a, m, `${reg}__${tid(1)}`)).capExempt ?? false, false);
+  assert.ok(!(await h.entry(a, m, `${reg}__${tid(1)}`)).capExempt);
   assert.equal((await h.song(a, m, tid(10))).supporters, 1, "il sostenitore viene contato");
-  assert.equal((await ctxMoment(TEEN, a, m)).playlistView.usage[0].used, 2, "il brano esentato non consuma il tetto");
+  assert.equal((await ctxMoment(TEEN, a, m)).playlistView.usage[0].used, 2, "il brano del link non consuma il tetto");
   await h.denied(h.propose(TEEN, a, m, reg, tid(3)), "resource-exhausted", "cap_reached");
-  // brano messo dal sito da un altro ragazzo
-  const fromSite = await h.propose(TEEN, a, m, reg, tid(5));
-  assert.equal(fromSite.alreadyInPlaylist, true); // FORMA DA CONFERMARE
-  assert.equal((await h.entry(a, m, `${reg}__${tid(5)}`)).capExempt, true);
-  assert.equal((await h.song(a, m, tid(5))).supporters, 2, "+1 per le più gettonate");
-  await h.denied(h.propose(TEEN, a, m, reg, tid(4)), "resource-exhausted", "cap_reached");
-  // su Spotify una copia sola
+  await h.denied(h.propose(TEEN, a, m, reg, tid(5)), "resource-exhausted", "cap_reached"); // dal sito: paga
   await h.runSync(a, m);
-  assert.equal(fake.remote(pid).filter((t) => t === tid(10)).length, 1);
-  assert.equal(fake.remote(pid).filter((t) => t === tid(5)).length, 1);
+  assert.equal(fake.remote(pid).filter((t) => t === tid(10)).length, 1, "su Spotify una copia sola");
 });
-
+test("E. A propone un brano dal sito (paga), B propone lo stesso: B consuma il tetto, +1 normale", async () => {
+  const { a, m, reg, regs } = await setupExisting({ maxPerPerson: 1, who: [TEEN, TEEN2] });
+  const reg2 = regs[TEEN2.uid];
+  await h.propose(TEEN, a, m, reg, tid(5));
+  const second = await h.propose(TEEN2, a, m, reg2, tid(5));
+  assert.ok(!second.alreadyInPlaylist); // FORMA DA CONFERMARE: campo al primo livello della risposta
+  assert.ok(!(await h.entry(a, m, `${reg2}__${tid(5)}`)).capExempt);
+  assert.equal((await h.song(a, m, tid(5))).supporters, 2);
+  assert.equal((await ctxMoment(TEEN2, a, m)).playlistView.usage[0].used, 1);
+  await h.denied(h.propose(TEEN2, a, m, reg2, tid(6)), "resource-exhausted", "cap_reached");
+});
 test("5. vista dei ragazzi: tutta la playlist di Spotify, nell'ordine di Spotify, senza chi ha aggiunto i brani; Gestisci segna fromLink", async () => {
   const { a, m, reg, pid } = await setupExisting({ trackIds: [tid(10), tid(11)] });
   await h.propose(TEEN, a, m, reg, tid(1)); // ancora non sincronizzata
@@ -327,4 +330,105 @@ test("8. cambio account con playlist esistente: sync bloccata, useExistingPlayli
   const state = await h.stateData(a, m);
   assert.notEqual(state.syncState, "blocked");
   assert.ok(!state.syncError);
+});
+
+test("A. useNewPlaylist con lease occupata o integrazione scaduta fallisce; il nuovo tentativo con requestId nuova completa la creazione", async () => {
+  const { a, m, pid } = await setupExisting({ trackIds: [tid(10)] });
+  const lock = a.moment(m.id).collection("syncLocks").doc("playlist");
+  const created = fake.count("createPlaylist");
+  await lock.set({ holder: "altro-worker", fence: 99, expiresAt: h.Timestamp.fromMillis(h.NOW.getTime() + 60000) });
+  // FORMA DA CONFERMARE: codice dell'errore con lease occupata (basta che fallisca e non sia not_existing)
+  await assert.rejects(useNew(a, m), (e) => e.details?.reason !== "not_existing");
+  await integRef().update({ status: "expired" });
+  await lock.delete();
+  await assert.rejects(useNew(a, m), (e) => e.details?.reason !== "not_existing");
+  assert.equal(fake.count("createPlaylist"), created, "nessuna playlist creata nei tentativi falliti");
+  await integRef().update({ status: "connected" });
+  await useNew(a, m); // requestId nuova (useNew la genera ogni volta)
+  const data = await h.momentData(a, m);
+  assert.equal(data.playlist.source, "created");
+  assert.equal(data.playlist.openToParticipants, false);
+  assert.notEqual(data.playlist.spotifyPlaylistId, pid);
+  assert.match(data.playlist.spotifyPlaylistId, /^PL\d+$/);
+  assert.equal(fake.count("createPlaylist"), created + 1);
+});
+
+test("B. cache remota vecchia: dopo un ritiro la riproposta entro il TTL consuma il tetto e la vista non mostra il brano", async () => {
+  const { a, m, reg } = await setupExisting({ maxPerPerson: 1, trackIds: [tid(10)] });
+  await h.propose(TEEN, a, m, reg, tid(1));
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.ok((await kidsSongs(TEEN, a, m)).some((s) => s.trackId === tid(1)), "cache calda con il brano");
+  await withdraw(TEEN, a, m, reg, tid(1));
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.ok(!(await kidsSongs(TEEN, a, m)).some((s) => s.trackId === tid(1)), "subito dopo il ritiro non compare");
+  const again = await h.propose(TEEN, a, m, reg, tid(1)); // entro 10 minuti
+  assert.ok(!again.alreadyInPlaylist); // FORMA DA CONFERMARE
+  assert.ok(!(await h.entry(a, m, `${reg}__${tid(1)}`)).capExempt);
+  assert.equal((await ctxMoment(TEEN, a, m)).playlistView.usage[0].used, 1);
+  await h.denied(h.propose(TEEN, a, m, reg, tid(2)), "resource-exhausted", "cap_reached");
+});
+
+test("C. un dirigente rimuove un brano dell'app: dopo la sync la vista dei ragazzi (entro il TTL) non lo mostra", async () => {
+  const { a, m, reg, pid } = await setupExisting({ trackIds: [tid(10)] });
+  await h.propose(TEEN, a, m, reg, tid(1));
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.ok((await kidsSongs(TEEN, a, m)).some((s) => s.trackId === tid(1)));
+  await h.moderate(a, m, "remove", tid(1));
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.ok(!fake.remote(pid).includes(tid(1)));
+  const ids = (await kidsSongs(TEEN, a, m)).map((s) => s.trackId);
+  assert.ok(!ids.includes(tid(1)), "rimosso: non compare");
+  assert.ok(ids.includes(tid(10)), "il brano del link resta");
+});
+
+test("D. brano del link votato solo da entries esenti: tolto dal link la sync non lo rimette, supporters resta il totale", async () => {
+  const { a, m, reg, regs, pid } = await setupExisting({ trackIds: [tid(10)], who: [TEEN, TEEN2] });
+  await h.propose(TEEN, a, m, reg, tid(10));
+  await h.propose(TEEN2, a, m, regs[TEEN2.uid], tid(10));
+  assert.equal((await h.song(a, m, tid(10))).supporters, 2, "totale dei voti");
+  fake.externalRemove(pid, tid(10));
+  h.setTime(new Date(h.NOW.getTime() + 11 * 60 * 1000).toISOString());
+  await setState(a, m, { desiredRevision: 700, syncState: "pending" });
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.ok(!fake.remote(pid).includes(tid(10)), "non rimesso: in playlist solo con un sostenitore non esente");
+  assert.deepEqual(await managed(a, m), []);
+  assert.equal((await h.song(a, m, tid(10))).supporters, 2, "supporters resta il totale dei voti");
+});
+
+test("F. parse del link: forme non ammesse sono invalid-argument, gli spazi attorno si tagliano", async () => {
+  const a = await h.activity();
+  const m = await h.playlistMoment(a, { maxPerPerson: null });
+  const rev = await revisionOf(a, m);
+  const pid = seed();
+  const bad = [
+    `http://open.spotify.com/playlist/${pid}`,
+    `https://open.spotify.com/user/x/playlist/${pid}`,
+    `https://open.spotify.com/playlist/${pid.slice(0, 21)}`,
+    `https://open.spotify.com/playlist/${pid}A`,
+    `spotify:playlist:${pid.slice(0, 21)}`,
+    `spotify:playlist:${pid}A`,
+    `https://open.spotify.com/play list/${pid}`,
+    `https://open.spotify.com/playlist/${pid.slice(0, 10)} ${pid.slice(10)}`,
+    `spotify:playlist: ${pid}`,
+    `https://open.spotify.com/playlist/${pid.slice(0, 21)}\u00e9`,
+    `https://open.spotify.com/playlist/${pid.slice(0, 21)}\uff21`,
+    `https://open.spotify.com/playlist/${pid}?si=abc#frag`,
+    `javascript:alert(1)//open.spotify.com/playlist/${pid}`,
+    `javascript:alert(1)`,
+  ];
+  for (const link of bad) await h.denied(useExisting(a, m, link, rev), "invalid-argument");
+  assert.equal(fake.count("getPlaylist"), 0, "nessuna chiamata a Spotify per link non validi");
+  assert.equal(await revisionOf(a, m), rev);
+  // FORMA DA CONFERMARE: l'implementazione taglia gli spazi attorno al link (richiesta del coordinatore)
+  await useExisting(a, m, `  https://open.spotify.com/playlist/${pid}?si=abc \n`, rev);
+  assert.equal((await h.momentData(a, m)).playlist.spotifyPlaylistId, pid);
+});
+
+test("G. Gestisci: toSync è 0 dopo una sync riuscita anche con la cache remota vecchia", async () => {
+  const { a, m, reg } = await setupExisting({ trackIds: [tid(10)] });
+  await manageOf(a, m); // scalda la cache remota (senza il brano nuovo)
+  await h.propose(TEEN, a, m, reg, tid(1));
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  const view = await manageOf(a, m); // entro il TTL
+  assert.equal(view.sync.toSync, 0);
 });
