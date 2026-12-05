@@ -218,7 +218,9 @@ test("5. vista dei ragazzi: tutta la playlist di Spotify, nell'ordine di Spotify
     assert.ok(s.title && Array.isArray(s.artists) && s.artists.length, `titolo e artisti: ${s.trackId}`);
     assert.deepEqual(Object.keys(s).filter((k) => /added|adder|uid|userId|displayName|ownerUids|owner/iu.test(k)), [], "nessun campo con chi ha aggiunto");
   }
-  const text = JSON.stringify(songs);
+  // `mine` porta solo le iscrizioni di chi guarda (servono a "Tua" e "Togli"): nessun altro id.
+  for (const s of songs) for (const id of s.mine || []) assert.equal(id, reg, `mine solo con l'iscrizione di chi guarda: ${s.trackId}`);
+  const text = JSON.stringify(songs.map(({ mine, ...rest }) => rest));
   for (const secret of [ADMIN.uid, TEEN.uid, TEEN2.uid, "added_by", "Persona sintetica", fake.account.id]) assert.ok(!text.includes(secret), `non deve comparire ${secret}`);
   // vista Gestisci dopo la sync: i brani del link sono fromLink, quello dell'app no
   assert.equal((await h.runSync(a, m)).state, "ok");
