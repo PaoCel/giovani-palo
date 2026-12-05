@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { useAuth } from "@/hooks/useAuth";
 import { momentsService } from "@/services/firestore/momentsService";
 import { fillCopy } from "@/copy/parole";
-import { MOMENTI } from "@/copy/momenti";
+import { MOMENTI, PLAYLIST } from "@/copy/momenti";
 import type {
   MomentParticipantRequest,
   MomentsContext,
@@ -12,6 +13,8 @@ import type {
 import { getAdminActionError } from "@/utils/adminErrors";
 import { formatDateTime } from "@/utils/formatters";
 import { ProgramAgendaMark } from "./ProgramAgendaMark";
+import { SpotifyAttribution } from "@/components/playlist/SpotifyMark";
+import { PlaylistMark } from "@/components/playlist/PlaylistMark";
 import "@/styles/activity-program.css";
 
 const time = (value: string) =>
@@ -246,6 +249,76 @@ function ProgramContent({
         const entry = moment.entries.find(
           (item) => item.registrationId === personId,
         );
+        // Un momento playlist ha molte proposte per persona: niente "entry".
+        if (moment.type === "playlist") {
+          // Momento nascosto o chiuso: resta solo la vista privata delle
+          // proposte del ragazzo (per rivederle e ritirarle).
+          if (
+            !moment.playlistView ||
+            (moment.restricted && moment.playlistView.mine.length === 0)
+          )
+            return null;
+          const restricted = moment.restricted;
+          const heading = day(moment.startsAt),
+            showDay = heading !== previousDay;
+          previousDay = heading;
+          const nowMs =
+            clock.current.server + performance.now() - clock.current.monotonic;
+          const isOpen =
+            !restricted &&
+            moment.status === "published" &&
+            moment.participation &&
+            nowMs >= Date.parse(moment.participation.opensAt) &&
+            nowMs < Date.parse(moment.participation.closesAt);
+          const songs = moment.playlistView.songs.length;
+          return (
+            <div key={moment.id} className="moments-day">
+              {showDay ? <h3>{heading}</h3> : null}
+              <article className="moment-card moment-card--signup moment-card--playlist">
+                <div className="moment-card__title">
+                  <PlaylistMark className="moments-mark moments-mark--card" />
+                  <div className="moment-card__body">
+                    <span className="moment-card__time">
+                      {time(moment.startsAt)}
+                    </span>
+                    <h4>{moment.title}</h4>
+                    <p className="moments-hint">
+                      {restricted
+                        ? PLAYLIST.cardChiusa
+                        : (songs === 0
+                            ? PLAYLIST.cardNessunaCanzone
+                            : songs === 1
+                              ? PLAYLIST.unaCanzone
+                              : fillCopy(PLAYLIST.nCanzoni, {
+                                  n: String(songs),
+                                })) +
+                          " · " +
+                          (isOpen && moment.participation
+                            ? fillCopy(PLAYLIST.cardAperta, {
+                                data: formatDateTime(
+                                  moment.participation.closesAt,
+                                ),
+                              })
+                            : PLAYLIST.cardChiusa)}
+                    </p>
+                    {restricted ? null : (
+                      <SpotifyAttribution tone="black" label={PLAYLIST.con} />
+                    )}
+                  </div>
+                </div>
+                {moment.description && !restricted ? (
+                  <p>{moment.description}</p>
+                ) : null}
+                <Link
+                  className="button button--primary"
+                  to={`/activities/${activityId}/playlist/${moment.id}`}
+                >
+                  {isOpen ? PLAYLIST.aggiungi : PLAYLIST.apri}
+                </Link>
+              </article>
+            </div>
+          );
+        }
         if (moment.restricted && !entry) return null;
         const heading = day(moment.startsAt),
           showDay = heading !== previousDay;

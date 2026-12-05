@@ -212,6 +212,12 @@ export const router = createBrowserRouter([
           "ActivityMediaPage",
         ),
       },
+      // Playlist Spotify di un momento del programma: ragazzo e genitore.
+      // docs/PLAYLIST_SPOTIFY.md
+      {
+        path: "/activities/:eventId/playlist/:momentId",
+        element: lazyPage(() => import("@/pages/activity/PlaylistPage"), "PlaylistPage"),
+      },
     ],
   },
   {
@@ -281,6 +287,14 @@ export const router = createBrowserRouter([
             element: lazyPage(
               () => import("@/pages/admin/AdminDashboardPage"),
               "AdminDashboardPage",
+            ),
+          },
+          // Ritorno dall'autorizzazione di Spotify (docs/PLAYLIST_SPOTIFY.md).
+          {
+            path: "spotify",
+            element: lazyPage(
+              () => import("@/pages/admin/AdminSpotifyReturnPage"),
+              "AdminSpotifyReturnPage",
             ),
           },
           {

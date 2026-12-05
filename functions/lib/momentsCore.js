@@ -2,7 +2,14 @@ const { HttpsError } = require("firebase-functions/v2/https");
 const { createHash } = require("node:crypto");
 const { assertExactKeys, pathId, cleanLine } = require("./recordNight");
 
-const MOMENT_TYPES = ["info", "turni"];
+const {
+  PLAYLIST_ADMIN_ACTIONS,
+  PLAYLIST_PARTICIPANT_ACTIONS,
+  parsePlaylistRequest,
+  maxPerPersonField,
+} = require("./playlistCore");
+
+const MOMENT_TYPES = ["info", "turni", "playlist"];
 const MAX_MOMENTS = 50;
 const MAX_CAPACITY = 2000;
 const MAX_PEOPLE = 100;
@@ -105,6 +112,7 @@ function parseMomentFields(raw) {
       "customWindow",
       "opensAt",
       "closesAt",
+      "maxPerPerson",
     ],
     "Momento",
   );
@@ -126,12 +134,19 @@ function parseMomentFields(raw) {
       "invalid-argument",
       "Finestra di iscrizione non valida.",
     );
-  if (raw.type === "turni") {
-    capacity = raw.capacity;
-    if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY)
+  const maxPerPerson = maxPerPersonField(raw.maxPerPerson, raw.type);
+  if (raw.type === "turni" || raw.type === "playlist") {
+    if (raw.type === "turni") {
+      capacity = raw.capacity;
+      if (!Number.isInteger(capacity) || capacity < 1 || capacity > MAX_CAPACITY)
+        throw new HttpsError(
+          "invalid-argument",
+          `Indica da 1 a ${MAX_CAPACITY} posti.`,
+        );
+    } else if (raw.capacity !== undefined && raw.capacity !== null)
       throw new HttpsError(
         "invalid-argument",
-        `Indica da 1 a ${MAX_CAPACITY} posti.`,
+        "La playlist non ha posti: usa le canzoni a testa.",
       );
     if (customWindow) {
       opensAt = parseIso(raw.opensAt, "Apertura iscrizioni");
@@ -168,9 +183,14 @@ function parseMomentFields(raw) {
     customWindow,
     opensAt,
     closesAt,
+    ...(raw.type === "playlist" ? { maxPerPerson } : {}),
   };
 }
 function parseMomentRequest(data, actor) {
+  const playlistActions =
+    actor === "admin" ? PLAYLIST_ADMIN_ACTIONS : PLAYLIST_PARTICIPANT_ACTIONS;
+  if (data && playlistActions.includes(data.action))
+    return { ...parsePlaylistRequest(data, actor), playlist: true };
   const actions =
     actor === "admin"
       ? [
@@ -236,7 +256,7 @@ function requestFingerprint(input) {
 function isParticipationOpen(moment, now) {
   const ts = (value) => value?.toMillis?.() ?? new Date(value).getTime();
   return (
-    moment?.type === "turni" &&
+    (moment?.type === "turni" || moment?.type === "playlist") &&
     moment.status === "published" &&
     ts(moment.visibleFromTs) <= now.getTime() &&
     ts(moment.participation?.opensAtTs) <= now.getTime() &&

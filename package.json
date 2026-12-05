@@ -8,7 +8,8 @@
     "build": "tsc --noEmit -p tsconfig.app.json && vite build",
     "build:staging": "tsc --noEmit -p tsconfig.app.json && vite build --mode staging --outDir dist-staging --emptyOutDir",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs"
+    "test": "node --test tests/*.test.mjs",
+    "test:moments": "firebase emulators:exec --only auth,firestore --config firebase.moments-test.json --project demo-moments 'node --test --test-concurrency=1 functions/tests/playlistCore.test.mjs functions/tests/spotifyClient.test.mjs functions/tests/activityMomentsCore.test.mjs functions/tests/activityMomentsEmulator.test.mjs functions/tests/activityMomentsGapsEmulator.test.mjs functions/tests/playlistMomentsEmulator.test.mjs functions/tests/playlistSyncEmulator.test.mjs functions/tests/spotifyConnectEmulator.test.mjs functions/tests/playlistRulesEmulator.test.mjs functions/tests/playlistReviewEmulator.test.mjs'"
   },
   "dependencies": {
     "firebase": "^12.16.0",
