@@ -7,6 +7,7 @@ import type {
   PlaylistRequestActionResponse,
   PlaylistSongActionResponse,
   ReportSongResponse,
+  PlaylistParticipantView,
   SearchSongsResponse,
   SongCover,
   SpotifyConnectRequest,
@@ -14,16 +15,18 @@ import type {
   SpotifyFinishResponse,
   SpotifyStartResponse,
 } from "@/types/moments";
+import {
+  PLAYLIST_ADMIN_CALLABLE,
+  PLAYLIST_PARTICIPANT_CALLABLE,
+} from "@/types/moments";
 
-// Every callable and action name lives here: when the server contract moves
-// (coordinator: playlistParticipant / playlistAdmin, covers as a separate
-// action) only these constants change.
+// Playlist actions go only to playlistParticipant / playlistAdmin (they hold
+// the Spotify secrets); names come from the shared contract.
 export const PLAYLIST_CALLABLES = {
-  participant: "playlistParticipant",
-  admin: "playlistAdmin",
+  participant: PLAYLIST_PARTICIPANT_CALLABLE,
+  admin: PLAYLIST_ADMIN_CALLABLE,
   connect: "spotifyConnect",
 } as const;
-export const PLAYLIST_COVERS_ACTION = "covers";
 
 const participantCall = httpsCallable<Record<string, unknown>, unknown>(
   functions,
@@ -103,24 +106,18 @@ export const playlistService = {
       .data as ReportSongResponse;
   },
 
-  /** Covers load apart from the view, progressively: trackId -> cover. */
-  async covers(
-    stakeId: string,
-    activityId: string,
-    momentId: string,
-    trackIds: string[],
-  ) {
+  /** The view with covers (server budget ~1.5 s: covers may be null). */
+  async covers(stakeId: string, activityId: string, momentId: string) {
     return (
       (
         await participantCall({
-          action: PLAYLIST_COVERS_ACTION,
+          action: "covers",
           stakeId,
           activityId,
           momentId,
-          trackIds,
         })
-      ).data as { covers: Record<string, SongCover | null> }
-    ).covers;
+      ).data as { playlist: PlaylistParticipantView }
+    ).playlist;
   },
 
   // --- admin -------------------------------------------------------------
@@ -135,6 +132,25 @@ export const playlistService = {
         })
       ).data as PlaylistManageResponse
     ).manage;
+  },
+  /** Admin search (no enrollment needed): same results as the kids' one. */
+  async adminSearch(
+    stakeId: string,
+    activityId: string,
+    momentId: string,
+    q: string,
+    page: 0 | 1 = 0,
+  ) {
+    return (
+      await adminCall({
+        action: "searchSongs",
+        stakeId,
+        activityId,
+        momentId,
+        q,
+        page,
+      })
+    ).data as SearchSongsResponse;
   },
   async songAction(
     stakeId: string,

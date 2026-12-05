@@ -1,7 +1,9 @@
 import { httpsCallable } from "firebase/functions";
 import { functions } from "@/services/firebase/app";
+import { PLAYLIST_ADMIN_CALLABLE } from "@/types/moments";
 import type {
   ActivityMoment,
+  ActivityMomentType,
   MomentAdminRequest,
   MomentEntry,
   MomentParticipantRequest,
@@ -17,6 +19,15 @@ const adminCall = httpsCallable<
     deleted?: boolean;
   }
 >(functions, "momentsAdmin", { timeout: 30_000 });
+// Playlist moments: save/publish/hide/show/delete only through playlistAdmin.
+const playlistAdminCall = httpsCallable<
+  Record<string, unknown>,
+  {
+    moments?: ActivityMoment[];
+    moment?: ActivityMoment | null;
+    deleted?: boolean;
+  }
+>(functions, PLAYLIST_ADMIN_CALLABLE, { timeout: 60_000 });
 const participantCall = httpsCallable<
   Record<string, unknown>,
   MomentsContext & { entry?: MomentEntry }
@@ -35,8 +46,12 @@ export const momentsService = {
     stakeId: string,
     activityId: string,
     request: MomentAdminRequest,
+    momentType?: ActivityMomentType,
   ) {
-    return (await adminCall({ ...request, stakeId, activityId })).data;
+    const call = (momentType ?? request.fields?.type) === "playlist"
+      ? playlistAdminCall
+      : adminCall;
+    return (await call({ ...request, stakeId, activityId })).data;
   },
   async roster(
     stakeId: string,
