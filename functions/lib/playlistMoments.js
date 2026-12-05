@@ -23,6 +23,7 @@ const SEARCH_LIMIT = 15;
 const SEARCH_WINDOW_MS = 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const MAX_SONG_ENTRIES = 500;
+const COVERS_BUDGET_MS = 1500;
 
 const spotifyUrlOf = (id) => `https://open.spotify.com/track/${id}`;
 const activityPath = (i) => `stakes/${i.stakeId}/activities/${i.activityId}`;
@@ -132,12 +133,19 @@ const countsAsUsed = (e) => e.status === "active" && (e.kind === "track" || (e.k
 // `privateOnly` (hidden moment): only the caller's own proposals.
 async function buildParticipantView(reader, { momentRef, moment, allowedRegistrationIds, uid, canSearch, privateOnly = false }) {
   const pl = moment.playlist || {};
-  const [songDocs, entryDocs, reportDocs] = await Promise.all([
+  const [songDocs, entryDocs, reportDocs, stateSnap] = await Promise.all([
     privateOnly ? [] : readAll(reader, momentRef.collection("songs").where("inPlaylist", "==", true), core.MAX_PLAYLIST_SONGS),
     readAll(reader, momentRef.collection("entries").where("ownerUids", "array-contains", uid)),
-    privateOnly ? [] : readAll(reader, momentRef.collection("reports").where("uid", "==", uid)),
+    privateOnly ? [] : readAll(reader, momentRef.collection("songReports").where("uid", "==", uid)),
+    reader.get(sync.stateRefOf(momentRef)),
   ]);
-  const own = entryDocs.map((d) => ({ id: d.id, ...d.data() })).filter((e) => allowedRegistrationIds.has(e.registrationId));
+  const syncState = stateSnap.exists ? stateSnap.data().syncState : "ok";
+  // Own proposals: the active ones and the ones a leader took out (shown in
+  // "Non approvate" / "Tolte da un dirigente", with Ritira).
+  const own = entryDocs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((e) => allowedRegistrationIds.has(e.registrationId))
+    .filter((e) => e.status === "active" || (e.status === "withdrawn" && e.withdrawnReason === "moderated"));
   const songs = new Map(songDocs.map((d) => [d.id, d.data()]));
   const needed = [
     ...new Set(
@@ -157,7 +165,6 @@ async function buildParticipantView(reader, { momentRef, moment, allowedRegistra
   const usage = new Map([...allowedRegistrationIds].map((id) => [id, 0]));
   const mine = [];
   for (const e of own) {
-    if (e.status !== "active") continue;
     if (countsAsUsed(e)) usage.set(e.registrationId, (usage.get(e.registrationId) || 0) + 1);
     const song = e.kind === "track" ? allSongs.get(e.trackId) : null;
     const matched = e.kind === "request" && e.matchedTrackId ? allSongs.get(e.matchedTrackId) : null;
@@ -185,7 +192,7 @@ async function buildParticipantView(reader, { momentRef, moment, allowedRegistra
     openToParticipants: pl.openToParticipants === true,
     spotifyUrl: pl.openToParticipants === true ? pl.spotifyUrl || null : null,
     canSearch,
-    syncDelayed: pl.syncState === "retry" || pl.syncState === "blocked",
+    syncDelayed: syncState === "retry" || syncState === "blocked",
     usage: [...usage].map(([registrationId, used]) => ({ registrationId, used, limit: max })),
     songs: songDocs
       .map((d) => ({
@@ -211,19 +218,25 @@ async function buildParticipantView(reader, { momentRef, moment, allowedRegistra
   return view;
 }
 
-// Covers are mandatory wherever a Spotify song is shown. They are fetched on
-// demand (cached ~10 minutes server side) and never stored in Firestore.
+// Covers are mandatory wherever a Spotify song is shown, but they never hold an
+// action up: fetched on demand (cached ~10 minutes server side, never stored),
+// within a fixed budget, and skipped while the stake is paused. On timeout the
+// client shows its neutral placeholder.
 async function attachCovers(deps, { stakeId, playlistId }, ...lists) {
   const items = lists.flat().filter((i) => i && i.trackId);
-  if (!items.length) return;
+  if (!items.length || !playlistId) return;
   const trackIds = [...new Set(items.map((i) => i.trackId))];
-  const accessToken = playlistId ? await sync.tryAccessToken({ db: deps.db, spotify: deps.spotify, stakeId, clock: deps.clock }) : null;
-  let covers = new Map();
-  try {
-    covers = await deps.spotify.getCovers({ trackIds, playlistId, accessToken });
-  } catch {
-    /* best effort: the client shows a neutral placeholder */
-  }
+  let timer;
+  const budget = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(new Map()), COVERS_BUDGET_MS);
+  });
+  const work = (async () => {
+    if ((await sync.pausedUntilMs(deps.db, stakeId)) > deps.clock().getTime()) return new Map();
+    const accessToken = await sync.tryAccessToken({ db: deps.db, spotify: deps.spotify, stakeId, clock: deps.clock });
+    return deps.spotify.getCovers({ trackIds, playlistId, accessToken });
+  })().catch(() => new Map());
+  const covers = await Promise.race([work, budget]);
+  clearTimeout(timer);
   for (const item of items) item.cover = covers.get(item.trackId) || null;
 }
 
@@ -241,12 +254,14 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
   const { db, clock } = deps;
   const pl = moment.playlist || {};
   const reader = plainReader(db);
-  const [songDocs, entryDocs, managedSnap, integSnap] = await Promise.all([
+  const [songDocs, entryDocs, managedSnap, integSnap, stateSnap] = await Promise.all([
     readAll(reader, momentRef.collection("songs"), core.MAX_PLAYLIST_SONGS),
     readAll(reader, momentRef.collection("entries").where("status", "==", "active")),
     momentRef.collection("managedUris").get(),
     db.doc(`stakes/${stakeId}/integrations/spotify`).get(),
+    sync.stateRefOf(momentRef).get(),
   ]);
+  const st = stateSnap.exists ? stateSnap.data() : {};
   const entries = entryDocs.map((d) => ({ id: d.id, ...d.data() }));
   const regIds = [...new Set(entries.map((e) => e.registrationId))].slice(0, 1500);
   const parent = momentRef.parent.parent;
@@ -302,7 +317,7 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
     spotifyUrl: pl.spotifyUrl || null,
     hasPlaylist: !!pl.spotifyPlaylistId,
     connection: { ...connection, accountMatches: !pl.accountId || pl.accountId === integ?.accountId },
-    sync: { state: pl.syncState || "ok", error: pl.syncError || null, nextSyncAt: iso(pl.nextSyncAt), toSync },
+    sync: { state: st.syncState || "ok", error: st.syncError || null, nextSyncAt: iso(st.nextSyncAt), toSync },
     songs,
     requests,
   };
@@ -311,14 +326,19 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
 }
 
 // --- Spotify playlist creation ----------------------------------------------
-// Runs under the same lease as the sync worker, so two creations (or a
-// creation and a sync) never overlap. The creation id is stored BEFORE the
-// Spotify call and the description carries `gugd:<momentId>:<id>`: a retry
-// finds the playlist by marker instead of creating a second one. The ids are
+// Authorization first, then the lease: nobody who is not an admin of the stake
+// touches the lease or Spotify. Runs under the same lease as the sync worker,
+// so two creations (or a creation and a sync) never overlap. The creation id is
+// stored BEFORE the Spotify call and the description carries
+// `gugd:<momentId>:<id>`: a retry finds the playlist by marker instead of
+// creating a second one. For a re-creation the creation id IS the caller's
+// requestId, so a retry with the same request is idempotent too. The ids are
 // persisted on the moment while the lease is still held.
-async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate = false, expectedRevision = null }) {
+async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate = false, expectedRevision = null, requestId = null }) {
   const { db, spotify, clock } = deps;
   const integRef = db.doc(`stakes/${stakeId}/integrations/spotify`);
+  const stateRef = sync.stateRefOf(momentRef);
+  await readProfile(plainReader(db), db, uid, stakeId, true);
   if (!recreate) {
     const [m, i] = await Promise.all([momentRef.get(), integRef.get()]);
     const pl = m.exists ? m.data().playlist : null;
@@ -335,11 +355,14 @@ async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate =
         throw new HttpsError("failed-precondition", "Collega Spotify per pubblicarla.", {
           reason: integ?.status === "expired" ? "spotify_expired" : "spotify_not_connected",
         });
+      if (recreate && pl.creationRequestId === requestId && pl.spotifyPlaylistId) return { reuse: true };
       if (recreate && moment.revision !== expectedRevision)
         throw new HttpsError("aborted", "Il momento è cambiato. Ricarica il programma prima di salvare.");
       if (!recreate && pl.spotifyPlaylistId && pl.accountId === integ.accountId) return { reuse: true };
-      const hadId = !recreate && !!pl.creationRequestId && !pl.spotifyPlaylistId;
-      const creationRequestId = hadId ? pl.creationRequestId : randomUUID();
+      const hadId = recreate
+        ? pl.creationRequestId === requestId && !pl.spotifyPlaylistId
+        : !!pl.creationRequestId && !pl.spotifyPlaylistId;
+      const creationRequestId = hadId ? pl.creationRequestId : recreate ? requestId : randomUUID();
       if (!hadId)
         tx.update(momentRef, {
           "playlist.creationRequestId": creationRequestId,
@@ -360,21 +383,27 @@ async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate =
           description: core.playlistDescription(momentRef.id, prep.creationRequestId),
         });
       await runTransactionWithRetry(db, async (tx) => {
-        const snap = await tx.get(momentRef);
+        const [snap, stateSnap] = await tx.getAll(momentRef, stateRef);
         const moment = playlistOrThrow(snap);
-        const pl = moment.playlist || {};
+        const st = stateSnap.exists ? stateSnap.data() : {};
         tx.update(momentRef, {
           "playlist.spotifyPlaylistId": found.id,
           "playlist.spotifyUrl": found.url,
           "playlist.accountId": prep.accountId,
-          "playlist.syncedRevision": 0,
-          "playlist.syncedName": null,
-          "playlist.syncState": "pending",
-          "playlist.syncError": null,
-          "playlist.nextSyncAt": null,
-          "playlist.desiredRevision": (pl.desiredRevision || 0) + 1,
-          ...(recreate ? { revision: moment.revision + 1, updatedAt: Timestamp.fromDate(clock()), updatedBy: uid } : {}),
+          ...(recreate ? { revision: moment.revision + 1, updatedAt: Timestamp.fromDate(clock()), updatedBy: uid, lastRequestId: requestId } : {}),
         });
+        tx.set(
+          stateRef,
+          {
+            syncedRevision: 0,
+            syncedName: null,
+            syncState: "pending",
+            syncError: null,
+            nextSyncAt: Timestamp.fromDate(clock()),
+            desiredRevision: (st.desiredRevision || 0) + 1,
+          },
+          { merge: true },
+        );
       });
       return { created: true, spotifyUrl: found.url };
     } catch (error) {
@@ -388,8 +417,20 @@ async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate =
 }
 
 // --- admin ------------------------------------------------------------------
+// Admin actions are idempotent through their own receipts: the same requestId
+// returns the original result even after later actions changed the target.
+const adminReceiptRef = (momentRef, requestId) => momentRef.collection("receipts").doc(`admin_${requestId}`);
+function replayAdmin(receiptSnap, uid, input, target) {
+  if (!receiptSnap.exists) return null;
+  const r = receiptSnap.data();
+  if (r.uid !== uid || r.action !== input.action || r.target !== target)
+    throw new HttpsError("invalid-argument", "La stessa richiesta non può cambiare contenuto.");
+  return r.result;
+}
+
 function createPlaylistAdmin(deps) {
   const { db, clock, spotify } = deps;
+  const adminLimiter = deps.searchLimiter || createSearchLimiter({ clock });
 
   // Entries of a song (track kind), for moderation. Bounded.
   async function songEntries(tx, momentRef, trackId) {
@@ -400,7 +441,27 @@ function createPlaylistAdmin(deps) {
   // Moderation moves supporters, never decisions: rejecting/removing withdraws
   // the active entries (`moderated`), leaving the moderation reactivates them.
   const isOut = (d) => d === "rejected" || d === "removed";
-  function moderate(tx, entries, from, to, ts) {
+  // Entries a leader's decision may bring back: still withdrawn as `moderated`
+  // AND whose registration is still active and still owned by an owner of the
+  // entry (re-read here, like the participant actions do).
+  async function reactivable(tx, momentRef, entries) {
+    const candidates = entries.filter((e) => e.data().status === "withdrawn" && e.data().withdrawnReason === "moderated");
+    const regIds = [...new Set(candidates.map((e) => e.data().registrationId))];
+    const parent = momentRef.parent.parent;
+    const snaps = regIds.length ? await tx.getAll(...regIds.map((id) => parent.collection("registrations").doc(id))) : [];
+    const owner = new Map(
+      snaps.map((snap, i) => [regIds[i], snap.exists && isMomentRegistrationActive(snap.data()) ? registrationOwnerUid(regIds[i], snap.data()) : null]),
+    );
+    return new Set(
+      candidates
+        .filter((e) => {
+          const uid = owner.get(e.data().registrationId);
+          return uid && (e.data().ownerUids || []).includes(uid);
+        })
+        .map((e) => e.id),
+    );
+  }
+  function moderate(tx, entries, from, to, ts, canReactivate) {
     let delta = 0;
     if (!isOut(from) && isOut(to))
       for (const e of entries) {
@@ -410,7 +471,7 @@ function createPlaylistAdmin(deps) {
       }
     else if (isOut(from) && !isOut(to))
       for (const e of entries) {
-        if (e.data().status !== "withdrawn" || e.data().withdrawnReason !== "moderated") continue;
+        if (!canReactivate.has(e.id)) continue;
         tx.update(e.ref, { status: "active", withdrawnReason: null, revision: (e.data().revision || 0) + 1, updatedAt: ts });
         delta += 1;
       }
@@ -430,15 +491,22 @@ function createPlaylistAdmin(deps) {
     }
 
     if (input.action === "recreatePlaylist") {
+      await readProfile(plainReader(db), db, uid, input.stakeId, true);
       const replay = await momentRef.get();
       if (replay.exists && replay.data().lastRequestId === input.requestId && replay.data().updatedBy === uid)
         return { revision: replay.data().revision, spotifyUrl: replay.data().playlist?.spotifyUrl || null };
-      const created = await ensureSpotifyPlaylist(deps, { uid, stakeId: input.stakeId, momentRef, recreate: true, expectedRevision: input.expectedRevision });
-      await momentRef.update({ lastRequestId: input.requestId });
-      const old = await momentRef.collection("managedUris").limit(500).get();
-      await Promise.all(old.docs.map((d) => d.ref.delete()));
-      sync.syncPlaylistMoment({ db, spotify, momentRef, clock }).catch(() => {});
-      return { revision: (await momentRef.get()).data().revision, spotifyUrl: created.spotifyUrl };
+      // Managed rows of the old playlist belong to another generation: the sync
+      // worker drops them under the lease, nothing is deleted from here.
+      await ensureSpotifyPlaylist(deps, {
+        uid,
+        stakeId: input.stakeId,
+        momentRef,
+        recreate: true,
+        expectedRevision: input.expectedRevision,
+        requestId: input.requestId,
+      });
+      const after = (await momentRef.get()).data();
+      return { revision: after.revision, spotifyUrl: after.playlist?.spotifyUrl || null };
     }
 
     if (input.action === "setOpenToParticipants") {
@@ -455,21 +523,41 @@ function createPlaylistAdmin(deps) {
     if (core.REQUEST_ADMIN_ACTIONS.includes(input.action)) {
       let meta = null;
       if (input.action === "matchRequest") {
-        const existing = await momentRef.collection("songs").doc(input.trackId).get();
-        if (!existing.exists) meta = await guardedSpotify(deps, input.stakeId, () => spotify.getTrack(input.trackId)).catch(mapSpotify);
+        // Nothing reaches Spotify before the caller is known to be an admin and
+        // the request to be matchable.
+        await readProfile(plainReader(db), db, uid, input.stakeId, true);
+        const [existing, reqSnap, receipt] = await Promise.all([
+          momentRef.collection("songs").doc(input.trackId).get(),
+          momentRef.collection("entries").doc(input.entryId).get(),
+          adminReceiptRef(momentRef, input.requestId).get(),
+        ]);
+        const req = reqSnap.exists ? reqSnap.data() : null;
+        const matchable = req && req.kind === "request" && req.status === "active" && (req.requestState || "open") === "open";
+        if (!existing.exists && matchable && !receipt.exists) {
+          adminLimiter(uid);
+          meta = await guardedSpotify(deps, input.stakeId, () => spotify.getTrack(input.trackId)).catch(mapSpotify);
+        }
       }
       return runTransactionWithRetry(db, async (tx) => {
         await readProfile(tx, db, uid, input.stakeId, true);
         const reqRef = momentRef.collection("entries").doc(input.entryId);
-        const [momentSnap, reqSnap] = await tx.getAll(momentRef, reqRef);
+        const receiptRef = adminReceiptRef(momentRef, input.requestId);
+        const [momentSnap, reqSnap, receiptSnap, stateSnap] = await tx.getAll(momentRef, reqRef, receiptRef, sync.stateRefOf(momentRef));
         const moment = playlistOrThrow(momentSnap);
+        const replayed = replayAdmin(receiptSnap, uid, input, input.entryId);
+        if (replayed) return replayed;
         const req = reqSnap.exists ? reqSnap.data() : null;
         if (!req || req.kind !== "request") throw new HttpsError("not-found", "Richiesta non trovata.");
-        const now = Timestamp.fromDate(clock());
+        const clockNow = clock();
+        const now = Timestamp.fromDate(clockNow);
         const state = req.requestState || "open";
         const target = { matchRequest: "matched", unmatchRequest: "open", dismissRequest: "dismissed", reopenRequest: "open" }[input.action];
         const result = (r) => ({ entryId: input.entryId, requestState: r.requestState, revision: r.revision, matchedTrackId: r.matchedTrackId || null });
-        if (req.lastRequestId === input.requestId && req.lastRequestAction === input.action) return result(req);
+        const finish = (r) => {
+          const out = result(r);
+          tx.create(receiptRef, { uid, action: input.action, target: input.entryId, result: out, createdAt: now });
+          return out;
+        };
         if ((req.revision || 0) !== input.expectedRevision)
           throw new HttpsError("aborted", "La richiesta è cambiata. Ricarica la gestione.", { reason: "request_changed" });
         if (req.status !== "active") throw new HttpsError("failed-precondition", "La richiesta è stata ritirata.", { reason: "request_closed" });
@@ -479,7 +567,7 @@ function createPlaylistAdmin(deps) {
 
         if (input.action === "dismissRequest" || input.action === "reopenRequest") {
           tx.update(reqRef, base);
-          return result({ ...req, ...base });
+          return finish({ ...req, ...base });
         }
 
         if (input.action === "matchRequest") {
@@ -489,11 +577,12 @@ function createPlaylistAdmin(deps) {
           const song = songSnap.exists ? songSnap.data() : null;
           if (!song && !meta) throw new HttpsError("aborted", "Riprova.");
           const entries = song ? await songEntries(tx, momentRef, input.trackId) : [];
+          const canReactivate = await reactivable(tx, momentRef, entries);
           const track = trackSnap.exists ? trackSnap.data() : null;
           const createdEntry = !track || track.status !== "active";
           let supporters = song?.supporters || 0;
           // An explicit decision: leaving a rejection/removal also brings back its supporters.
-          if (song) supporters += moderate(tx, entries.filter((e) => e.id !== trackRef.id), song.decision, "approved", now);
+          if (song) supporters += moderate(tx, entries.filter((e) => e.id !== trackRef.id), song.decision, "approved", now, canReactivate);
           if (createdEntry) supporters += 1;
           const before = { existed: !!song, decision: song?.decision || null, decisionPrevious: song?.decisionPrevious || null };
           const nextSong = {
@@ -541,9 +630,8 @@ function createPlaylistAdmin(deps) {
             matchSongRevisionAfter: nextSong.revision,
           };
           tx.update(reqRef, requestPatch);
-          sync.fenceMoment(tx, momentRef);
-          if (core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, momentRef, moment);
-          return result({ ...req, ...requestPatch });
+          if (core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, momentRef, stateSnap, clockNow);
+          return finish({ ...req, ...requestPatch });
         }
 
         // unmatchRequest: atomic inverse of the match.
@@ -554,13 +642,14 @@ function createPlaylistAdmin(deps) {
         if (!song || (song.revision || 0) !== req.matchSongRevisionAfter) throw changedError();
         if (req.matchedEntryCreated && (!trackSnap.exists || (trackSnap.data().revision || 0) !== req.matchEntryRevisionAfter)) throw changedError();
         const entries = await songEntries(tx, momentRef, req.matchedTrackId);
+        const canReactivate = await reactivable(tx, momentRef, entries);
         let supporters = song.supporters || 0;
         if (req.matchedEntryCreated) {
           tx.update(trackRef, { status: "withdrawn", withdrawnReason: "unmatched", revision: (trackSnap.data().revision || 0) + 1, updatedAt: now });
           supporters = Math.max(0, supporters - 1);
         }
         const restored = req.matchSongBefore.existed ? req.matchSongBefore.decision : "pending";
-        supporters += moderate(tx, entries.filter((e) => e.id !== trackRef.id), "approved", restored, now);
+        supporters += moderate(tx, entries.filter((e) => e.id !== trackRef.id), "approved", restored, now, canReactivate);
         const nextSong = {
           ...song,
           decision: restored,
@@ -572,9 +661,8 @@ function createPlaylistAdmin(deps) {
         nextSong.inPlaylist = core.isInPlaylist(nextSong);
         tx.update(songRef, nextSong);
         tx.update(reqRef, { ...base, matchedTrackId: null, matchedEntryId: null, matchedEntryCreated: false });
-        sync.fenceMoment(tx, momentRef);
-        if (core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, momentRef, moment);
-        return result({ ...req, ...base, matchedTrackId: null });
+        if (core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, momentRef, stateSnap, clockNow);
+        return finish({ ...req, ...base, matchedTrackId: null });
       });
     }
 
@@ -582,18 +670,21 @@ function createPlaylistAdmin(deps) {
     return runTransactionWithRetry(db, async (tx) => {
       await readProfile(tx, db, uid, input.stakeId, true);
       const songRef = momentRef.collection("songs").doc(input.trackId);
-      const [momentSnap, songSnap] = await tx.getAll(momentRef, songRef);
-      const moment = playlistOrThrow(momentSnap);
+      const receiptRef = adminReceiptRef(momentRef, input.requestId);
+      const [momentSnap, songSnap, receiptSnap, stateSnap] = await tx.getAll(momentRef, songRef, receiptRef, sync.stateRefOf(momentRef));
+      playlistOrThrow(momentSnap);
+      const replayed = replayAdmin(receiptSnap, uid, input, input.trackId);
+      if (replayed) return replayed;
       if (!songSnap.exists) throw new HttpsError("not-found", "Canzone non trovata.");
       const song = songSnap.data();
-      if (song.lastRequestId === input.requestId && song.lastRequestAction === input.action)
-        return { trackId: input.trackId, decision: song.decision, revision: song.revision, inPlaylist: song.inPlaylist === true, supporters: song.supporters || 0 };
       if ((song.revision || 0) !== input.expectedRevision)
         throw new HttpsError("aborted", "La canzone è cambiata. Ricarica la gestione.", { reason: "decision_changed" });
       const change = core.adminTransition(input.action, song);
-      const now = Timestamp.fromDate(clock());
+      const clockNow = clock();
+      const now = Timestamp.fromDate(clockNow);
       const entries = isOut(song.decision) !== isOut(change.decision) ? await songEntries(tx, momentRef, input.trackId) : [];
-      const supporters = Math.max(0, (song.supporters || 0) + moderate(tx, entries, song.decision, change.decision, now));
+      const canReactivate = await reactivable(tx, momentRef, entries);
+      const supporters = Math.max(0, (song.supporters || 0) + moderate(tx, entries, song.decision, change.decision, now, canReactivate));
       const next = {
         ...change,
         supporters,
@@ -601,15 +692,14 @@ function createPlaylistAdmin(deps) {
         decidedBy: uid,
         decidedAt: now,
         revision: (song.revision || 0) + 1,
-        lastRequestId: input.requestId,
-        lastRequestAction: input.action,
         updatedAt: now,
       };
       next.inPlaylist = core.isInPlaylist({ ...song, ...next });
       tx.update(songRef, next);
-      sync.fenceMoment(tx, momentRef);
-      if ((song.inPlaylist === true) !== next.inPlaylist) sync.bumpDesired(tx, momentRef, moment);
-      return { trackId: input.trackId, decision: next.decision, revision: next.revision, inPlaylist: next.inPlaylist, supporters };
+      if ((song.inPlaylist === true) !== next.inPlaylist) sync.bumpDesired(tx, momentRef, stateSnap, clockNow);
+      const result = { trackId: input.trackId, decision: next.decision, revision: next.revision, inPlaylist: next.inPlaylist, supporters };
+      tx.create(receiptRef, { uid, action: input.action, target: input.trackId, result, createdAt: now });
+      return result;
     });
   };
 }
@@ -687,7 +777,14 @@ function createPlaylistParticipant(deps) {
       momentRef = parent.collection("moments").doc(input.momentId);
     const receiptRef = momentRef.collection("receipts").doc(input.requestId);
     const profile = await readProfile(tx, db, uid, input.stakeId);
-    const [activity, registration, momentSnap, receipt] = await tx.getAll(parent, parent.collection("registrations").doc(input.registrationId), momentRef, receiptRef);
+    const [activity, registration, momentSnap, receipt, stateSnap, fenceSnap] = await tx.getAll(
+      parent,
+      parent.collection("registrations").doc(input.registrationId),
+      momentRef,
+      receiptRef,
+      sync.stateRefOf(momentRef),
+      sync.fenceRefOf(momentRef, input.registrationId),
+    );
     if (!activity.exists) throw new HttpsError("not-found", "Momento non più disponibile.");
     const moment = playlistOrThrow(momentSnap);
     assertOwnership(input, uid, registration);
@@ -698,7 +795,7 @@ function createPlaylistParticipant(deps) {
       if (r.uid !== uid || r.action !== input.action || r.registrationId !== input.registrationId)
         throw new HttpsError("invalid-argument", "La stessa richiesta non può cambiare contenuto.");
     }
-    return { parent, momentRef, receiptRef, receipt: receipt.exists ? receipt.data() : null, profile, activity, registration, moment };
+    return { parent, momentRef, receiptRef, receipt: receipt.exists ? receipt.data() : null, profile, activity, registration, moment, stateSnap, fenceSnap, now };
   }
   const assertOpen = (base, now) => {
     if (!isMomentRegistrationActive(base.registration.data()))
@@ -728,9 +825,43 @@ function createPlaylistParticipant(deps) {
     });
   }
 
+  // Plain reads, no writes, no Spotify: who is asking, may they add, is it open.
+  // The transaction re-verifies everything; this only keeps a stranger from
+  // costing a Spotify lookup.
+  async function precheckAdd(uid, input, now) {
+    const reader = plainReader(db),
+      parent = db.doc(activityPath(input)),
+      momentRef = parent.collection("moments").doc(input.momentId);
+    const [profile, activity, registration, momentSnap, receipt, rows] = await Promise.all([
+      readProfile(reader, db, uid, input.stakeId),
+      parent.get(),
+      parent.collection("registrations").doc(input.registrationId).get(),
+      momentRef.get(),
+      momentRef.collection("receipts").doc(input.requestId).get(),
+      readPeopleRows(reader, parent, uid),
+    ]);
+    if (receipt.exists) return { replay: true };
+    if (!activity.exists) throw new HttpsError("not-found", "Momento non più disponibile.");
+    const moment = playlistOrThrow(momentSnap);
+    assertOwnership(input, uid, registration);
+    if (!visibleToParticipants(moment, now) || !visibleActivity(activity.data()))
+      throw new HttpsError("not-found", "Momento non più disponibile.");
+    if (!actorCanSearch(profile, rows, uid, now))
+      throw new HttpsError("failed-precondition", "Spotify permette la ricerca da 14 anni in su: scrivi titolo e cantante.", { reason: "under_age" });
+    if (!isMomentRegistrationActive(registration.data()))
+      throw new HttpsError("failed-precondition", "L'iscrizione all'attività non è attiva.");
+    if (!isParticipationOpen(moment, now)) throw new HttpsError("failed-precondition", "Le proposte sono chiuse.", { reason: "closed" });
+    return { replay: false };
+  }
+
   async function proposeSong(uid, input, now) {
+    const pre = await precheckAdd(uid, input, now);
     const songDoc = await db.doc(`${activityPath(input)}/moments/${input.momentId}/songs/${input.trackId}`).get();
-    const meta = songDoc.exists ? null : await guardedSpotify(deps, input.stakeId, () => spotify.getTrack(input.trackId)).catch(mapSpotify);
+    let meta = null;
+    if (!songDoc.exists && !pre.replay) {
+      limiter(uid); // unknown songs cost a Spotify lookup: same limit as the search
+      meta = await guardedSpotify(deps, input.stakeId, () => spotify.getTrack(input.trackId)).catch(mapSpotify);
+    }
     return runTransactionWithRetry(db, async (tx) => {
       const base = await loadBase(tx, uid, input, now, { visible: true });
       if (base.receipt) return base.receipt.result;
@@ -783,8 +914,8 @@ function createPlaylistParticipant(deps) {
       };
       if (current) tx.update(entryRef, patch);
       else tx.create(entryRef, patch);
-      sync.fenceMoment(tx, base.momentRef);
-      if (core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, base.momentRef, base.moment);
+      sync.fenceRegistration(tx, base.momentRef, input.registrationId);
+      if (core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, base.momentRef, base.stateSnap, now);
       const result = { entry: entryResult(entryRef.id, patch, nextSong) };
       writeReceipt(tx, base, uid, input, { entryId: entryRef.id, trackId: input.trackId, entryAfter: patch.revision, songRevisionAfter: nextSong.revision, result });
       return result;
@@ -825,7 +956,7 @@ function createPlaylistParticipant(deps) {
         updatedAt: ts,
       };
       tx.create(entryRef, doc);
-      sync.fenceMoment(tx, base.momentRef);
+      sync.fenceRegistration(tx, base.momentRef, input.registrationId);
       const result = { entry: entryResult(entryRef.id, doc, null) };
       writeReceipt(tx, base, uid, input, { entryId: entryRef.id, trackId: null, entryAfter: 1, result });
       return result;
@@ -858,8 +989,7 @@ function createPlaylistParticipant(deps) {
         updatedAt: ts,
       });
     }
-    sync.fenceMoment(tx, base.momentRef);
-    if (song && core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, base.momentRef, base.moment);
+    if (song && core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, base.momentRef, base.stateSnap, base.now);
     return { patch, nextSong };
   }
   async function loadEntry(tx, base, input, entryId) {
@@ -880,6 +1010,15 @@ function createPlaylistParticipant(deps) {
       const base = await loadBase(tx, uid, input, now, { visible: false });
       if (base.receipt) return base.receipt.result;
       const loaded = await loadEntry(tx, base, input, input.entryId);
+      if (loaded.current.status === "withdrawn" && loaded.current.withdrawnReason === "moderated") {
+        // Ritira on a proposal a leader took out: it is gone for good, a later
+        // Ripristina of the song does not bring it back. No supporter moves.
+        const patch = { withdrawnReason: "participant", revision: (loaded.current.revision || 0) + 1, updatedAt: Timestamp.fromDate(now) };
+        tx.update(loaded.entryRef, patch);
+        const result = { entry: entryResult(loaded.entryRef.id, { ...loaded.current, ...patch }, loaded.song) };
+        writeReceipt(tx, base, uid, input, { entryId: loaded.entryRef.id, trackId: loaded.current.trackId || null, noop: true, result });
+        return result;
+      }
       if (loaded.current.status === "withdrawn") {
         const result = { entry: entryResult(loaded.entryRef.id, loaded.current, loaded.song) };
         writeReceipt(tx, base, uid, input, { entryId: loaded.entryRef.id, trackId: loaded.current.trackId || null, noop: true, result });
@@ -921,12 +1060,30 @@ function createPlaylistParticipant(deps) {
       tx.update(loaded.entryRef, patch);
       let nextSong = loaded.song;
       if (loaded.song) {
-        nextSong = { ...loaded.song, supporters: (loaded.song.supporters || 0) + 1 };
+        // Coming back is a new proposal: on a rejected or removed song it is a
+        // re-proposal (pending, never straight into the playlist).
+        const outcome = core.proposalOutcome(loaded.song, loaded.song.explicit === true);
+        nextSong = {
+          ...loaded.song,
+          decision: outcome.decision,
+          decisionPrevious: outcome.decisionPrevious,
+          reproposed: outcome.reproposed ? true : loaded.song.reproposed === true,
+          supporters: (loaded.song.supporters || 0) + 1,
+          revision: (loaded.song.revision || 0) + (outcome.reproposed ? 1 : 0),
+        };
         nextSong.inPlaylist = core.isInPlaylist(nextSong);
-        tx.update(loaded.songRef, { supporters: nextSong.supporters, inPlaylist: nextSong.inPlaylist, updatedAt: ts });
+        tx.update(loaded.songRef, {
+          supporters: nextSong.supporters,
+          decision: nextSong.decision,
+          decisionPrevious: nextSong.decisionPrevious ?? null,
+          reproposed: nextSong.reproposed === true,
+          revision: nextSong.revision,
+          inPlaylist: nextSong.inPlaylist,
+          updatedAt: ts,
+        });
       }
-      sync.fenceMoment(tx, base.momentRef);
-      if (loaded.song && core.isInPlaylist(loaded.song) !== nextSong.inPlaylist) sync.bumpDesired(tx, base.momentRef, base.moment);
+      sync.fenceRegistration(tx, base.momentRef, input.registrationId);
+      if (loaded.song && core.isInPlaylist(loaded.song) !== nextSong.inPlaylist) sync.bumpDesired(tx, base.momentRef, base.stateSnap, now);
       result = { entry: entryResult(loaded.entryRef.id, { ...loaded.current, ...patch }, nextSong) };
       writeReceipt(tx, base, uid, input, { entryId: loaded.entryRef.id, noop: true, result });
       return result;
@@ -940,7 +1097,7 @@ function createPlaylistParticipant(deps) {
       if (base.receipt) return base.receipt.result;
       if (!isMomentRegistrationActive(base.registration.data()))
         throw new HttpsError("failed-precondition", "L'iscrizione all'attività non è attiva.");
-      const reportRef = base.momentRef.collection("reports").doc(core.reportId(input.trackId, uid)),
+      const reportRef = base.momentRef.collection("songReports").doc(core.reportId(input.trackId, uid)),
         songRef = base.momentRef.collection("songs").doc(input.trackId);
       const [existing, songSnap] = await tx.getAll(reportRef, songRef);
       const song = songSnap.exists ? songSnap.data() : null;
@@ -954,7 +1111,6 @@ function createPlaylistParticipant(deps) {
       if (on) tx.create(reportRef, { uid, trackId: input.trackId, createdAt: ts });
       else tx.delete(reportRef);
       tx.update(songRef, { reportCount: Math.max(0, (song.reportCount || 0) + (on ? 1 : -1)), updatedAt: ts });
-      sync.fenceMoment(tx, base.momentRef);
       writeReceipt(tx, base, uid, input, { result });
       return result;
     });
@@ -963,6 +1119,7 @@ function createPlaylistParticipant(deps) {
   return async function handleParticipant({ uid, input }) {
     const now = clock();
     if (input.action === "searchSongs") return searchSongs(uid, input, now);
+    if (input.action === "view") return { playlist: await view(uid, input, now) };
     let result;
     if (input.action === "proposeSong") result = await proposeSong(uid, input, now);
     else if (input.action === "requestSong") result = await requestSong(uid, input, now);
@@ -976,16 +1133,29 @@ function createPlaylistParticipant(deps) {
 // --- system paths (registration reconciler, account deletion) ----------------
 // Withdraws (or restores) entries inside one transaction, keeping `supporters`
 // and the desired revision in step. Entries restored on a rejected/removed
-// song stay withdrawn as `moderated` (they come back with the song).
+// song stay withdrawn as `moderated` (they come back with the song). Entries
+// already out as `moderated` are re-tagged with the new reason when the person
+// goes away, so a later Ripristina of the song can never bring them back.
 async function setEntriesActive(tx, { momentRef, moment, entries, active, reason, ownerUids, now }) {
   const trackIds = [...new Set(entries.filter((e) => e.data().kind === "track").map((e) => e.data().trackId))];
-  const songSnaps = trackIds.length ? await tx.getAll(...trackIds.map((id) => momentRef.collection("songs").doc(id))) : [];
+  const [stateSnap, ...songSnaps] = await tx.getAll(sync.stateRefOf(momentRef), ...trackIds.map((id) => momentRef.collection("songs").doc(id)));
   const songs = new Map(songSnaps.filter((s) => s.exists).map((s) => [s.id, { ...s.data() }]));
   const before = new Map([...songs].map(([id, s]) => [id, core.isInPlaylist(s)]));
   const ts = Timestamp.fromDate(now);
+  const touched = new Set();
   let changed = false;
   for (const entry of entries) {
     const data = entry.data();
+    if (!active && data.status === "withdrawn" && data.withdrawnReason === "moderated") {
+      tx.update(entry.ref, {
+        withdrawnReason: reason,
+        ...(ownerUids ? { ownerUids } : {}),
+        revision: (data.revision || 0) + 1,
+        updatedAt: ts,
+      });
+      changed = true;
+      continue;
+    }
     const isActive = data.status === "active";
     if (active === isActive) continue;
     changed = true;
@@ -1001,21 +1171,26 @@ async function setEntriesActive(tx, { momentRef, moment, entries, active, reason
       lastRequestAction: null,
       updatedAt: ts,
     });
-    if (song && !parked) song.supporters = Math.max(0, (song.supporters || 0) + (active ? 1 : -1));
+    if (song && !parked) {
+      song.supporters = Math.max(0, (song.supporters || 0) + (active ? 1 : -1));
+      touched.add(data.trackId);
+    }
   }
   if (!changed) return false;
   let setChanged = false;
-  for (const [id, song] of songs) {
+  for (const id of touched) {
+    const song = songs.get(id);
     song.inPlaylist = core.isInPlaylist(song);
     tx.update(momentRef.collection("songs").doc(id), { supporters: song.supporters, inPlaylist: song.inPlaylist, updatedAt: ts });
     if (song.inPlaylist !== before.get(id)) setChanged = true;
   }
-  sync.fenceMoment(tx, momentRef);
-  if (setChanged) sync.bumpDesired(tx, momentRef, moment);
+  if (setChanged) sync.bumpDesired(tx, momentRef, stateSnap, now);
   return true;
 }
 
 // Registration changed (cancelled, reactivated, ownership moved): playlist moments.
+// Ownership is judged on the ACTIVE entries only; the owner list of entries
+// that are already withdrawn is never rewritten (it would poison later checks).
 async function reconcilePlaylistRegistration(tx, db, { parent, momentRef, registrationId, clock }) {
   const [registration, momentSnap] = await tx.getAll(parent.collection("registrations").doc(registrationId), momentRef);
   if (!momentSnap.exists || momentSnap.data().type !== "playlist") return;
@@ -1026,7 +1201,7 @@ async function reconcilePlaylistRegistration(tx, db, { parent, momentRef, regist
   const ownerProfile = owner ? await tx.get(db.doc(`users/${owner}`)) : null;
   const now = clock();
   const active = ownerProfile?.exists && isMomentRegistrationActive(registration.data());
-  const sameOwner = owner && entries.every((e) => (e.data().ownerUids || []).includes(owner));
+  const sameOwner = owner && entries.filter((e) => e.data().status === "active").every((e) => (e.data().ownerUids || []).includes(owner));
   if (!active || !sameOwner) {
     await setEntriesActive(tx, {
       momentRef,
@@ -1034,12 +1209,13 @@ async function reconcilePlaylistRegistration(tx, db, { parent, momentRef, regist
       entries,
       active: false,
       reason: sameOwner ? "registration_inactive" : "ownership_changed",
-      ownerUids: sameOwner && ownerProfile?.exists ? [owner] : [],
       now,
     });
     return;
   }
-  const restorable = entries.filter((e) => e.data().status === "withdrawn" && e.data().withdrawnReason === "registration_inactive");
+  const restorable = entries.filter(
+    (e) => e.data().status === "withdrawn" && e.data().withdrawnReason === "registration_inactive" && (e.data().ownerUids || []).includes(owner),
+  );
   if (!restorable.length) return;
   const activity = await tx.get(parent);
   if (activity.exists && visibleActivity(activity.data()) && isParticipationOpen(moment, now))

@@ -86,6 +86,7 @@ export function createFakeSpotify() {
       return t;
     },
     async getCovers({ trackIds }) {
+      await enter("getCovers", { trackIds });
       return new Map(trackIds.filter((id) => fake.tracks.has(id)).map((id) => [id, fake.tracks.get(id).cover]));
     },
     async createPlaylist(token, { name, description }) {

@@ -3,7 +3,11 @@
 //  - a lease with a growing `fence`, re-checked before every write call;
 //  - every POST/DELETE is first persisted as `syncOps/{opId}` (inflight) and
 //    reconciled by whoever takes the lease next (the remote is the witness);
-//  - results only count for the same `generation` (epoch + playlist id);
+//  - results only count for the same `generation` (account id + playlist id);
+//    the integration `epoch` is only a fence (a reconnect stops running workers
+//    but never loses the managed URIs of the same account);
+//  - sync bookkeeping lives in `playlistState/sync` (not on the moment) and the
+//    per-registration cap fence in `playlistState/fence_<registrationId>`;
 //  - the diff makes retries idempotent and removes duplicates of managed URIs.
 // Never logs tokens or track data. See docs/PLAYLIST_SPOTIFY.md.
 const { getFirestore, Timestamp } = require("firebase-admin/firestore");
@@ -32,21 +36,32 @@ function stakeIdOf(momentRef) {
   return momentRef.parent.parent.parent.parent.id;
 }
 const uriOf = (id) => `spotify:track:${id}`;
-const generationOf = (integration, playlistId) => `${integration.epoch}:${playlistId}`;
+// Same account + same playlist = same generation, whatever the reconnections.
+const generationOf = (integration, playlistId) => `${integration.accountId}:${playlistId}`;
+
+const stateRefOf = (momentRef) => momentRef.collection("playlistState").doc("sync");
+const fenceRefOf = (momentRef, registrationId) => momentRef.collection("playlistState").doc(`fence_${registrationId}`);
 
 // Marks the desired set as changed. Called inside every transaction that
-// changes who is (or should be) on the playlist.
-function bumpDesired(tx, momentRef, moment) {
-  const pl = moment.playlist || {};
-  tx.update(momentRef, {
-    "playlist.desiredRevision": (pl.desiredRevision || 0) + 1,
-    ...(pl.syncState === "ok" ? { "playlist.syncState": "pending" } : {}),
-  });
+// changes who is (or should be) on the playlist; `stateSnap` is the state doc
+// read earlier in the same transaction (reads come before writes).
+function bumpDesired(tx, momentRef, stateSnap, now) {
+  const st = stateSnap?.exists ? stateSnap.data() : {};
+  const idle = !st.syncState || st.syncState === "ok";
+  tx.set(
+    stateRefOf(momentRef),
+    {
+      desiredRevision: (st.desiredRevision || 0) + 1,
+      ...(idle ? { syncState: "pending", syncError: null, nextSyncAt: Timestamp.fromDate(now) } : {}),
+    },
+    { merge: true },
+  );
 }
-// Serialisation point for cap checks: every participant mutation writes the
-// moment document, so concurrent transactions conflict and retry.
-function fenceMoment(tx, momentRef) {
-  tx.update(momentRef, { "playlist.proposalSeq": FieldValue.increment(1) });
+// Serialisation point of the cap: one document per registration, read and
+// written by every transaction that adds an active proposal for it. The moment
+// document is never written by participants.
+function fenceRegistration(tx, momentRef, registrationId) {
+  tx.set(fenceRefOf(momentRef, registrationId), { seq: FieldValue.increment(1) }, { merge: true });
 }
 
 // Access token of the connected account, or throws SpotifyError.
@@ -93,23 +108,26 @@ async function pausedUntilMs(db, stakeId) {
   return snap.exists ? snap.data().pausedUntil?.toMillis?.() || 0 : 0;
 }
 
-async function setSyncState(db, momentRef, state, error, nextSyncAtMs) {
+// `pending` and `retry` always carry a due time (the sweep queries on it);
+// `ok` and `blocked` never do.
+async function setSyncState(db, momentRef, state, error, nextSyncAtMs, clock = () => new Date()) {
+  const stateRef = stateRefOf(momentRef);
   await runTransactionWithRetry(db, async (tx) => {
-    const snap = await tx.get(momentRef);
-    if (!snap.exists || snap.data().type !== "playlist") return;
-    const pl = snap.data().playlist || {};
-    const next = nextSyncAtMs ? Timestamp.fromMillis(nextSyncAtMs) : null;
+    const [moment, snap] = await tx.getAll(momentRef, stateRef);
+    if (!moment.exists || moment.data().type !== "playlist") return;
+    const st = snap.exists ? snap.data() : {};
+    const due = state === "pending" || state === "retry" ? nextSyncAtMs || clock().getTime() : null;
     if (
-      pl.syncState === state &&
-      (pl.syncError || null) === (error || null) &&
-      (pl.nextSyncAt?.toMillis?.() || null) === (nextSyncAtMs || null)
+      st.syncState === state &&
+      (st.syncError || null) === (error || null) &&
+      (st.nextSyncAt?.toMillis?.() || null) === due
     )
       return;
-    tx.update(momentRef, {
-      "playlist.syncState": state,
-      "playlist.syncError": error || null,
-      "playlist.nextSyncAt": next,
-    });
+    tx.set(
+      stateRef,
+      { syncState: state, syncError: error || null, nextSyncAt: due ? Timestamp.fromMillis(due) : null },
+      { merge: true },
+    );
   });
 }
 
@@ -120,25 +138,25 @@ async function recordFailure({ db, momentRef, integRef, stakeId, epoch, error, c
     case "rate_limited": {
       const until = now + (error.retryAfterMs || 30000);
       await pauseIntegration(db, stakeId, until);
-      await setSyncState(db, momentRef, "retry", "rate_limited", until);
+      await setSyncState(db, momentRef, "retry", "rate_limited", until, clock);
       return { state: "retry", error: "rate_limited" };
     }
     case "quota":
       await pauseIntegration(db, stakeId, now + QUOTA_WAIT_MS);
-      await setSyncState(db, momentRef, "retry", "quota_exceeded", now + QUOTA_WAIT_MS);
+      await setSyncState(db, momentRef, "retry", "quota_exceeded", now + QUOTA_WAIT_MS, clock);
       return { state: "retry", error: "quota_exceeded" };
     case "invalid_grant":
       await markExpired(db, integRef, epoch, clock);
-      await setSyncState(db, momentRef, "retry", "spotify_expired", null);
+      await setSyncState(db, momentRef, "retry", "spotify_expired", now + UNAVAILABLE_WAIT_MS, clock);
       return { state: "retry", error: "spotify_expired" };
     case "not_found":
-      await setSyncState(db, momentRef, "blocked", "playlist_missing", null);
+      await setSyncState(db, momentRef, "blocked", "playlist_missing", null, clock);
       return { state: "blocked", error: "playlist_missing" };
     case "forbidden":
-      await setSyncState(db, momentRef, "blocked", "spotify_forbidden", null);
+      await setSyncState(db, momentRef, "blocked", "spotify_forbidden", null, clock);
       return { state: "blocked", error: "spotify_forbidden" };
     default:
-      await setSyncState(db, momentRef, "retry", "spotify_unavailable", now + UNAVAILABLE_WAIT_MS);
+      await setSyncState(db, momentRef, "retry", "spotify_unavailable", now + UNAVAILABLE_WAIT_MS, clock);
       return { state: "retry", error: "spotify_unavailable" };
   }
 }
@@ -203,7 +221,7 @@ async function reconcileInflight({ db, momentRef, generation, remoteCounts, cloc
         else if (d.type === "remove" && !present) await ref.delete();
       }
     }
-    await op.ref.update({ status: "done", reconciled: true });
+    await op.ref.set({ status: "done", reconciled: true }, { merge: true });
   }
 }
 
@@ -211,14 +229,22 @@ async function reconcileInflight({ db, momentRef, generation, remoteCounts, cloc
 async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Date(), force = false }) {
   const stakeId = stakeIdOf(momentRef),
     integRef = db.doc(`stakes/${stakeId}/integrations/spotify`),
-    lockRef = lockRefOf(momentRef);
+    lockRef = lockRefOf(momentRef),
+    stateRef = stateRefOf(momentRef);
   let epoch = null;
   const outcome = await withLease(db, momentRef, clock, async (lease) => {
     // Re-checked before EVERY write call to Spotify.
     const guard = async (generation) => {
       if (!(await renewLease(db, lockRef, lease, clock))) throw new StaleWorker("lease");
       const [integ, moment] = await Promise.all([integRef.get(), momentRef.get()]);
-      if (!integ.exists || integ.data().status !== "connected" || generationOf(integ.data(), moment.data()?.playlist?.spotifyPlaylistId) !== generation)
+      // The epoch is a fence: a reconnection stops running workers, the next
+      // pass resumes with the same generation (same account and playlist).
+      if (
+        !integ.exists ||
+        integ.data().status !== "connected" ||
+        integ.data().epoch !== epoch ||
+        generationOf(integ.data(), moment.data()?.playlist?.spotifyPlaylistId) !== generation
+      )
         throw new StaleWorker("generation");
     };
     try {
@@ -226,29 +252,30 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
         const momentSnap = await momentRef.get();
         if (!momentSnap.exists || momentSnap.data().type !== "playlist") return { skipped: "gone" };
         const moment = momentSnap.data(),
-          pl = moment.playlist || {};
+          pl = moment.playlist || {},
+          st = (await stateRef.get()).data() || {};
         // Hiding a moment concerns the app, not Spotify: the sync never stops.
         if (!pl.spotifyPlaylistId) return { skipped: "no_playlist" };
-        if (pl.syncState === "blocked") return { skipped: "blocked" };
-        if (!force && pl.syncState === "retry" && pl.nextSyncAt && pl.nextSyncAt.toMillis() > clock().getTime())
+        if (st.syncState === "blocked") return { skipped: "blocked" };
+        if (!force && st.syncState === "retry" && st.nextSyncAt && st.nextSyncAt.toMillis() > clock().getTime())
           return { skipped: "backoff" };
-        const rev = pl.desiredRevision || 0;
-        if ((pl.syncedRevision || 0) >= rev && pl.syncState === "ok" && pl.syncedName === moment.title) return { state: "ok" };
+        const rev = st.desiredRevision || 0;
+        if ((st.syncedRevision || 0) >= rev && (st.syncState || "ok") === "ok" && st.syncedName === moment.title) return { state: "ok" };
 
         const integSnap = await integRef.get();
         const integ = integSnap.exists ? integSnap.data() : null;
         if (!integ || integ.status !== "connected") {
           const error = integ?.status === "expired" ? "spotify_expired" : "spotify_not_connected";
-          await setSyncState(db, momentRef, "retry", error, null);
+          await setSyncState(db, momentRef, "retry", error, clock().getTime() + UNAVAILABLE_WAIT_MS, clock);
           return { state: "retry", error };
         }
         const paused = integ.pausedUntil?.toMillis?.() || 0;
         if (paused > clock().getTime()) {
-          await setSyncState(db, momentRef, "retry", "rate_limited", paused);
+          await setSyncState(db, momentRef, "retry", "rate_limited", paused, clock);
           return { state: "retry", error: "rate_limited" };
         }
         if (pl.accountId && pl.accountId !== integ.accountId) {
-          await setSyncState(db, momentRef, "blocked", "account_changed", null);
+          await setSyncState(db, momentRef, "blocked", "account_changed", null, clock);
           return { state: "blocked", error: "account_changed" };
         }
         epoch = integ.epoch;
@@ -257,7 +284,7 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
 
         const songs = await momentRef.collection("songs").where("inPlaylist", "==", true).limit(MAX_PLAYLIST_SONGS + 1).get();
         if (songs.size > MAX_PLAYLIST_SONGS) {
-          await setSyncState(db, momentRef, "blocked", "too_many_songs", null);
+          await setSyncState(db, momentRef, "blocked", "too_many_songs", null, clock);
           return { state: "blocked", error: "too_many_songs" };
         }
         const remoteItems = await spotify.listPlaylistItems(token, pl.spotifyPlaylistId);
@@ -292,7 +319,7 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
               if (type === "remove") await ref.delete();
               else await ref.set({ uri: uriOf(id), generation, addedAt: Timestamp.fromDate(clock()) });
             }
-            await opRef.update({ status: "done" });
+            await opRef.set({ status: "done" }, { merge: true });
           }
         };
         // Removals first, then additions.
@@ -301,7 +328,7 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
         await runOp("add", [...diff.toAdd, ...dupes]);
         for (const id of diff.toClaim)
           await momentRef.collection("managedUris").doc(id).set({ uri: uriOf(id), generation, addedAt: Timestamp.fromDate(clock()) });
-        if (pl.syncedName !== moment.title) {
+        if (st.syncedName !== moment.title) {
           await guard(generation);
           await spotify.updatePlaylist(token, pl.spotifyPlaylistId, {
             name: moment.title,
@@ -310,26 +337,25 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
         }
 
         const finished = await runTransactionWithRetry(db, async (tx) => {
-          const [cur, curInteg, curLock] = await tx.getAll(momentRef, integRef, lockRef);
+          const [cur, curInteg, curLock, curState] = await tx.getAll(momentRef, integRef, lockRef, stateRef);
           if (!cur.exists) return "gone";
           const c = cur.data();
-          // Same generation, same lease: otherwise this worker is stale.
+          // Same generation, same epoch, same lease: otherwise this worker is stale.
           if (
             !curInteg.exists ||
+            curInteg.data().epoch !== epoch ||
             generationOf(curInteg.data(), c.playlist?.spotifyPlaylistId) !== generation ||
             !curLock.exists ||
             curLock.data().holder !== lease.holder ||
             curLock.data().fence !== lease.fence
           )
             return "stale";
-          if ((c.playlist?.desiredRevision || 0) !== rev) return "again";
-          tx.update(momentRef, {
-            "playlist.syncedRevision": rev,
-            "playlist.syncedName": moment.title,
-            "playlist.syncState": "ok",
-            "playlist.syncError": null,
-            "playlist.nextSyncAt": null,
-          });
+          if (((curState.exists ? curState.data() : {}).desiredRevision || 0) !== rev) return "again";
+          tx.set(
+            stateRef,
+            { syncedRevision: rev, syncedName: moment.title, syncState: "ok", syncError: null, nextSyncAt: null },
+            { merge: true },
+          );
           return "done";
         });
         if (finished === "done") {
@@ -339,7 +365,7 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
         }
         if (finished !== "again") return { skipped: finished };
       }
-      await setSyncState(db, momentRef, "pending", null, null);
+      await setSyncState(db, momentRef, "pending", null, null, clock);
       return { state: "pending" };
     } catch (error) {
       if (error?.name === "StaleWorker") return { skipped: error.reason };
@@ -351,25 +377,28 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
         return recordFailure({ db, momentRef, integRef, stakeId, epoch, error, clock });
       }
       // Unknown failure: leave the state retryable, never throw into a trigger loop.
-      await setSyncState(db, momentRef, "retry", "sync_failed", clock().getTime() + UNAVAILABLE_WAIT_MS).catch(() => {});
+      await setSyncState(db, momentRef, "retry", "sync_failed", clock().getTime() + UNAVAILABLE_WAIT_MS, clock).catch(() => {});
       return { state: "retry", error: "sync_failed" };
     }
   });
   return outcome || { skipped: "locked" };
 }
 
-// Scheduled sweep: every playlist moment waiting for a sync.
+// Scheduled sweep: every playlist moment that is due. The due time is part of
+// the query (never filtered after the limit), so moments in backoff cannot
+// starve the others. Hidden moments are swept like any other: hiding concerns
+// the app, not Spotify.
 async function runScheduledPlaylistSync({ db = getFirestore(), spotify, clock = () => new Date(), limit = 40 } = {}) {
   const due = await db
-    .collectionGroup("moments")
-    .where("playlist.syncState", "in", ["pending", "retry"])
+    .collectionGroup("playlistState")
+    .where("nextSyncAt", "<=", Timestamp.fromDate(clock()))
+    .orderBy("nextSyncAt")
     .limit(limit)
     .get();
   let ran = 0;
   for (const snap of due.docs) {
-    const nextSyncAt = snap.data().playlist?.nextSyncAt?.toMillis?.() || 0;
-    if (nextSyncAt > clock().getTime()) continue;
-    await syncPlaylistMoment({ db, spotify, momentRef: snap.ref, clock });
+    if (snap.id !== "sync") continue;
+    await syncPlaylistMoment({ db, spotify, momentRef: snap.ref.parent.parent, clock });
     ran += 1;
   }
   return { scanned: due.size, ran };
@@ -391,7 +420,10 @@ async function tryAccessToken({ db, spotify, stakeId, clock = () => new Date() }
 module.exports = {
   StaleWorker,
   bumpDesired,
-  fenceMoment,
+  fenceRegistration,
+  stateRefOf,
+  fenceRefOf,
+  setSyncState,
   stakeIdOf,
   syncPlaylistMoment,
   runScheduledPlaylistSync,
