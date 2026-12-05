@@ -262,6 +262,8 @@ export const PLAYLIST = {
   trovaCanzoneTitolo: "Cerca su Spotify",
   trovaCanzoneAiuto: "Scegli la canzone giusta per {titolo}.",
   usaQuesta: "Usa questa",
+  incollaLink: "Incolla il link del brano da Spotify",
+  linkNonValido: "Questo non è il link di un brano di Spotify.",
   apriAiRagazzi: "Apri la playlist ai ragazzi",
   nascondiAiRagazzi: "Nascondi il link ai ragazzi",
   linkNota: "Chi ha già aperto il link può continuare ad aprirla.",

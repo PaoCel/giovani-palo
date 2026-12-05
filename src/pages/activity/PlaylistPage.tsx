@@ -1,0 +1,713 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { AppLoader } from "@/components/AppLoader";
+import { PlaylistIcon } from "@/components/playlist/PlaylistIcons";
+import { PlaylistSearchSheet } from "@/components/playlist/PlaylistSearchSheet";
+import {
+  MyProposalsSheet,
+  SongMenuSheet,
+} from "@/components/playlist/PlaylistSheets";
+import { SongCover } from "@/components/playlist/SongCover";
+import { SpotifyAttribution, SpotifyIcon } from "@/components/playlist/SpotifyMark";
+import { UndoToast, type UndoToastState } from "@/components/playlist/UndoToast";
+import { DEFAULT_STAKE_ID } from "@/config/app";
+import { MOMENTI, PLAYLIST } from "@/copy/momenti";
+import { fillCopy } from "@/copy/parole";
+import { useAuth } from "@/hooks/useAuth";
+import { eventsService } from "@/services/firestore/eventsService";
+import { momentsService } from "@/services/firestore/momentsService";
+import { playlistService } from "@/services/firestore/playlistService";
+import type {
+  MomentsContext,
+  ParticipantMoment,
+  PlaylistMyEntry,
+  PlaylistParticipantView,
+  PlaylistSong,
+  SongCover as SongCoverData,
+  SongSearchResult,
+} from "@/types/moments";
+import { getAdminActionError } from "@/utils/adminErrors";
+import {
+  artistsLine,
+  canApplyUndo,
+  capState,
+  countMyEntries,
+  createIntentStore,
+  errorReason,
+  isUncertainFailure,
+  mosaicCovers,
+  otherTheme,
+  pageContextKey,
+  proposalOutcome,
+  readPlaylistTheme,
+  safePlaylistUrl,
+  undoAction,
+  writePlaylistTheme,
+  type PlaylistTheme,
+  type UndoReceipt,
+} from "@/utils/playlistLogic";
+import "@/styles/playlist.css";
+
+type Sheet = "search" | "mine" | null;
+
+/** Pagina della playlist di un momento: ragazzo e genitore (tutti i ruoli con un account). */
+export function PlaylistPage() {
+  const { eventId = "", momentId = "" } = useParams<{
+    eventId: string;
+    momentId: string;
+  }>();
+  const { session } = useAuth();
+  if (!session || session.isAnonymous) return null;
+  const stakeId = session.profile.stakeId || DEFAULT_STAKE_ID;
+  const pageKey = pageContextKey({
+    uid: session.firebaseUser.uid,
+    stakeId,
+    activityId: eventId,
+    momentId,
+  });
+  return (
+    <PlaylistContent
+      key={pageKey}
+      pageKey={pageKey}
+      stakeId={stakeId}
+      activityId={eventId}
+      momentId={momentId}
+    />
+  );
+}
+
+function PlaylistContent({
+  pageKey,
+  stakeId,
+  activityId,
+  momentId,
+}: {
+  pageKey: string;
+  stakeId: string;
+  activityId: string;
+  momentId: string;
+}) {
+  const { session } = useAuth();
+  const [data, setData] = useState<MomentsContext | null>(null);
+  const [view, setView] = useState<PlaylistParticipantView | null>(null);
+  const [covers, setCovers] = useState<Record<string, SongCoverData | null>>({});
+  const [activityTitle, setActivityTitle] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [personId, setPersonId] = useState("");
+  const [theme, setTheme] = useState<PlaylistTheme>(() =>
+    readPlaylistTheme(typeof localStorage === "undefined" ? null : localStorage),
+  );
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [menuSong, setMenuSong] = useState<PlaylistSong | null>(null);
+  const [toast, setToast] = useState<UndoToastState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [, tick] = useState(0);
+  const mounted = useRef(true);
+  const generation = useRef(0);
+  const working = useRef(false);
+  const toastId = useRef(0);
+  const clock = useRef({ server: 0, monotonic: 0 });
+  const intents = useRef(createIntentStore(() => crypto.randomUUID()));
+  const requestedCovers = useRef(new Set<string>());
+
+  const moment: ParticipantMoment | null =
+    data?.moments.find((item) => item.id === momentId && item.type === "playlist") ??
+    null;
+
+  const refresh = useCallback(async () => {
+    const mine = ++generation.current;
+    try {
+      const result = await momentsService.context(stakeId, activityId);
+      if (!mounted.current || mine !== generation.current) return;
+      clock.current = {
+        server: Date.parse(result.serverNow),
+        monotonic: performance.now(),
+      };
+      setData(result);
+      const found = result.moments.find((item) => item.id === momentId);
+      if (found?.playlistView) setView(found.playlistView);
+      setPersonId((previous) => {
+        const eligible = result.people.filter((person) => person.eligible);
+        if (eligible.some((person) => person.registrationId === previous))
+          return previous;
+        if (eligible.length === 1) return eligible[0].registrationId;
+        return "";
+      });
+      setError(null);
+    } catch (loadError) {
+      if (mounted.current && mine === generation.current)
+        setError(getAdminActionError(loadError, PLAYLIST.erroreCarica));
+    }
+  }, [stakeId, activityId, momentId]);
+
+  useEffect(() => {
+    mounted.current = true;
+    void refresh();
+    eventsService
+      .getEventById(stakeId, activityId)
+      .then((event) => {
+        if (mounted.current && event?.title) setActivityTitle(event.title);
+      })
+      .catch(() => {});
+    return () => {
+      mounted.current = false;
+      generation.current++;
+    };
+  }, [refresh, stakeId, activityId]);
+
+  useEffect(() => {
+    let last = 0;
+    const onFocus = () => {
+      if (
+        document.visibilityState !== "visible" ||
+        working.current ||
+        Date.now() - last < 5000
+      )
+        return;
+      last = Date.now();
+      void refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    const timer = window.setInterval(() => tick((value) => value + 1), 15_000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+      window.clearInterval(timer);
+    };
+  }, [refresh]);
+
+  // Le copertine arrivano a parte e a mano a mano: finché non ci sono, resta il
+  // segnaposto della stessa misura (nessun salto di layout).
+  const trackIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const song of view?.songs ?? []) ids.add(song.trackId);
+    for (const entry of view?.mine ?? []) if (entry.trackId) ids.add(entry.trackId);
+    return [...ids];
+  }, [view]);
+  useEffect(() => {
+    const missing = trackIds.filter((id) => !requestedCovers.current.has(id));
+    if (!missing.length) return;
+    missing.forEach((id) => requestedCovers.current.add(id));
+    void (async () => {
+      for (let index = 0; index < missing.length; index += 24) {
+        const chunk = missing.slice(index, index + 24);
+        try {
+          const found = await playlistService.covers(
+            stakeId,
+            activityId,
+            momentId,
+            chunk,
+          );
+          if (!mounted.current) return;
+          setCovers((previous) => ({ ...previous, ...found }));
+        } catch {
+          // Senza copertine resta il segnaposto; riprova al prossimo giro.
+          chunk.forEach((id) => requestedCovers.current.delete(id));
+        }
+      }
+    })();
+  }, [trackIds, stakeId, activityId, momentId]);
+  const coverOf = (trackId: string | null, own: SongCoverData | null) =>
+    (trackId ? covers[trackId] : null) ?? own;
+
+  const people = data?.people ?? [];
+  const eligible = people.filter((person) => person.eligible);
+  const person = people.find((item) => item.registrationId === personId);
+  const now = clock.current.server + performance.now() - clock.current.monotonic;
+  const open =
+    Boolean(moment) &&
+    moment?.status === "published" &&
+    Boolean(moment.participation) &&
+    now >= Date.parse(moment?.participation?.opensAt ?? "") &&
+    now < Date.parse(moment?.participation?.closesAt ?? "");
+  const cap = capState(view, personId);
+  const spotifyUrl = safePlaylistUrl(view?.spotifyUrl);
+
+  function showToast(next: Omit<UndoToastState, "id">) {
+    setToast({ ...next, id: ++toastId.current });
+  }
+  function failureText(failure: unknown): string {
+    const reason = errorReason(failure);
+    switch (reason) {
+      case "closed":
+        return PLAYLIST.erroreChiusa;
+      case "cap_reached":
+        return fillCopy(PLAYLIST.tettoRaggiunto, {
+          limit: String(cap.limit ?? ""),
+        });
+      case "changed":
+      case "decision_changed":
+        return PLAYLIST.erroreCambiata;
+      case "spotify-unavailable":
+        return PLAYLIST.spotifyNonRisponde;
+      case "search-rate-limited":
+      case "too_many_requests":
+        return PLAYLIST.erroreTroppe;
+      case "busy":
+        return PLAYLIST.erroreOccupato;
+      case "under_age":
+        return PLAYLIST.erroreSotto14;
+      default:
+        return getAdminActionError(failure, MOMENTI.erroreAzione);
+    }
+  }
+
+  // Esegue una scrittura alla volta. Con esito incerto la stessa intenzione
+  // riusa la requestId (un solo sostegno anche se la risposta si è persa).
+  async function perform<T>(
+    key: string,
+    run: (requestId: string) => Promise<T>,
+  ): Promise<{ ok: true; value: T; requestId: string } | { ok: false; error: string }> {
+    if (working.current) return { ok: false, error: MOMENTI.inCorso };
+    working.current = true;
+    setBusy(true);
+    const requestId = intents.current.idFor(key);
+    try {
+      const value = await run(requestId);
+      intents.current.settle(key);
+      return { ok: true, value, requestId };
+    } catch (failure) {
+      const code = String((failure as { code?: string }).code ?? "");
+      if (!isUncertainFailure(code)) intents.current.settle(key);
+      void refresh();
+      return {
+        ok: false,
+        error: code.includes("deadline-exceeded")
+          ? MOMENTI.inCorso
+          : failureText(failure),
+      };
+    } finally {
+      working.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  function undoToast(
+    message: string,
+    receipt: Omit<UndoReceipt, "pageKey">,
+  ): Omit<UndoToastState, "id"> {
+    const full: UndoReceipt = { ...receipt, pageKey };
+    return { message, kind: "undo", undo: () => void undo(full) };
+  }
+
+  async function undo(receipt: UndoReceipt) {
+    // Contesto cambiato (altro account, palo, attività, momento): niente.
+    if (!canApplyUndo(receipt, pageKey)) return;
+    setToast(null);
+    const result = await perform(
+      `undo|${receipt.registrationId}|${receipt.undoOf}`,
+      (requestId) =>
+        playlistService.mutate(stakeId, activityId, {
+          action: undoAction(receipt.kind),
+          momentId,
+          registrationId: receipt.registrationId,
+          undoOf: receipt.undoOf,
+          requestId,
+        }),
+    );
+    if (!mounted.current) return;
+    if (result.ok) {
+      setView(result.value.playlist);
+      showToast({ message: PLAYLIST.toastAnnullato, kind: "info" });
+    } else showToast({ message: result.error, kind: "error" });
+  }
+
+  async function propose(result: SongSearchResult) {
+    const registrationId = personId;
+    const outcome = await perform(`propose|${registrationId}|${result.trackId}`, (requestId) =>
+      playlistService.mutate(stakeId, activityId, {
+        action: "proposeSong",
+        momentId,
+        registrationId,
+        trackId: result.trackId,
+        requestId,
+      }),
+    );
+    if (!outcome.ok) return { ok: false as const, error: outcome.error };
+    if (!mounted.current) return { ok: true as const };
+    setView(outcome.value.playlist);
+    const kind = proposalOutcome(outcome.value.entry);
+    setSheet(null);
+    showToast(
+      undoToast(
+        kind === "pending" ? PLAYLIST.toastInAttesa : PLAYLIST.toastAggiunta,
+        { registrationId, kind: "propose", undoOf: outcome.requestId },
+      ),
+    );
+    return { ok: true as const };
+  }
+
+  async function requestSong(title: string, artist: string) {
+    const registrationId = personId;
+    const outcome = await perform(
+      `request|${registrationId}|${title.toLowerCase()}|${artist.toLowerCase()}`,
+      (requestId) =>
+        playlistService.mutate(stakeId, activityId, {
+          action: "requestSong",
+          momentId,
+          registrationId,
+          title,
+          artist,
+          requestId,
+        }),
+    );
+    if (!outcome.ok) return { ok: false as const, error: outcome.error };
+    if (!mounted.current) return { ok: true as const };
+    setView(outcome.value.playlist);
+    setSheet(null);
+    showToast(
+      undoToast(PLAYLIST.toastRichiesta, {
+        registrationId,
+        kind: "propose",
+        undoOf: outcome.requestId,
+      }),
+    );
+    return { ok: true as const };
+  }
+
+  async function withdraw(entry: PlaylistMyEntry) {
+    const outcome = await perform(`withdraw|${entry.entryId}`, (requestId) =>
+      playlistService.mutate(stakeId, activityId, {
+        action: "withdrawSong",
+        momentId,
+        registrationId: entry.registrationId,
+        entryId: entry.entryId,
+        requestId,
+      }),
+    );
+    if (!mounted.current) return;
+    if (!outcome.ok) {
+      showToast({ message: outcome.error, kind: "error" });
+      return;
+    }
+    setView(outcome.value.playlist);
+    setMenuSong(null);
+    showToast(
+      undoToast(
+        entry.kind === "track" && entry.inPlaylist
+          ? PLAYLIST.toastTolta
+          : PLAYLIST.toastRitirata,
+        {
+          registrationId: entry.registrationId,
+          kind: "withdraw",
+          undoOf: outcome.requestId,
+        },
+      ),
+    );
+  }
+
+  async function report(song: PlaylistSong) {
+    const registrationId = personId;
+    const removing = song.reportedByMe;
+    const outcome = await perform(
+      `report|${registrationId}|${song.trackId}|${removing}`,
+      (requestId) =>
+        playlistService.report(stakeId, activityId, {
+          action: removing ? "unreportSong" : "reportSong",
+          momentId,
+          registrationId,
+          trackId: song.trackId,
+          requestId,
+        }),
+    );
+    if (!mounted.current) return;
+    setMenuSong(null);
+    if (!outcome.ok) {
+      showToast({ message: outcome.error, kind: "error" });
+      return;
+    }
+    setView(outcome.value.playlist);
+    showToast({
+      message: removing
+        ? PLAYLIST.toastSegnalazioneAnnullata
+        : PLAYLIST.toastSegnalata,
+      kind: "info",
+    });
+  }
+
+  function toggleTheme() {
+    const next = otherTheme(theme);
+    setTheme(next);
+    writePlaylistTheme(
+      typeof localStorage === "undefined" ? null : localStorage,
+      next,
+    );
+  }
+
+  const backHref =
+    session?.isAdmin
+      ? `/admin/events/${activityId}`
+      : session?.isUnitLeader
+        ? `/unit/activities/${activityId}`
+        : session?.isParent
+          ? `/activities/${activityId}`
+          : `/me/activities/${activityId}`;
+  const tone = theme === "dark" ? "white" : "black";
+  const toastNode = (inline: boolean) => (
+    <UndoToast
+      toast={toast}
+      busy={busy}
+      inline={inline}
+      onDismiss={() => setToast(null)}
+    />
+  );
+
+  if (!data && !error) return <AppLoader />;
+  if (!moment || !view)
+    return (
+      <div className={`pl pl--${theme}`}>
+        <header className="pl-top">
+          <Link className="pl-iconbtn pl-iconbtn--back" to={backHref} aria-label={PLAYLIST.indietro}>
+            <PlaylistIcon name="back" width={22} height={22} />
+          </Link>
+        </header>
+        <p className="pl-note pl-note--page" role="alert">
+          {error ?? PLAYLIST.nonDisponibile}
+        </p>
+      </div>
+    );
+
+  const songs = view.songs;
+  const myForPerson = view.mine.filter(
+    (entry) => entry.registrationId === personId,
+  );
+  const mineOnSong = (song: PlaylistSong) =>
+    view.mine.find(
+      (entry) =>
+        entry.registrationId === personId &&
+        entry.trackId === song.trackId &&
+        entry.kind === "track",
+    ) ?? null;
+  const mosaic = mosaicCovers(
+    songs.map((song) => ({ ...song, cover: coverOf(song.trackId, song.cover) })),
+  );
+  const count = songs.length;
+  const meta = [
+    activityTitle,
+    count === 0
+      ? PLAYLIST.cardNessunaCanzone
+      : count === 1
+        ? PLAYLIST.unaCanzone
+        : fillCopy(PLAYLIST.nCanzoni, { n: String(count) }),
+  ].filter(Boolean);
+  const canAdd = open && Boolean(person?.eligible) && !cap.reached;
+
+  return (
+    <div className={`pl pl--${theme}`}>
+      <div className="pl-inner">
+        <header className="pl-top">
+          <Link
+            className="pl-iconbtn pl-iconbtn--back"
+            to={backHref}
+            aria-label={PLAYLIST.indietro}
+          >
+            <PlaylistIcon name="back" width={22} height={22} />
+          </Link>
+          <button
+            type="button"
+            className="pl-iconbtn pl-iconbtn--back"
+            aria-label={theme === "dark" ? PLAYLIST.temaChiaro : PLAYLIST.temaScuro}
+            onClick={toggleTheme}
+          >
+            <PlaylistIcon
+              name={theme === "dark" ? "sun" : "moon"}
+              width={22}
+              height={22}
+            />
+          </button>
+        </header>
+
+        <div className="pl-mosaic" aria-hidden="true">
+          {mosaic.map((cover, index) => (
+            <SongCover key={index} cover={cover} size={100} eager className="pl-mosaic__cell" />
+          ))}
+        </div>
+
+        <div className="pl-title">
+          <h1>{moment.title}</h1>
+          <p className="pl-meta">{meta.join(" · ")}</p>
+          <SpotifyAttribution tone={tone} label={PLAYLIST.con} />
+        </div>
+
+        {eligible.length > 1 ? (
+          <div className="pl-who" role="group" aria-label={PLAYLIST.perChi}>
+            <p className="pl-label">{PLAYLIST.perChi}</p>
+            <div className="pl-chips">
+              {eligible.map((item) => (
+                <button
+                  key={item.registrationId}
+                  type="button"
+                  className="pl-chip"
+                  aria-pressed={item.registrationId === personId}
+                  onClick={() => setPersonId(item.registrationId)}
+                >
+                  {item.displayName}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="pl-actions-bar">
+          {open ? (
+            <button
+              type="button"
+              className="pl-add"
+              disabled={!canAdd || busy}
+              onClick={() => setSheet("search")}
+            >
+              <span className="pl-add__plus">
+                <PlaylistIcon name="plus" width={20} height={20} />
+              </span>
+              <span className="pl-add__label">{PLAYLIST.aggiungi}</span>
+              {cap.label ? <em>{cap.label}</em> : null}
+            </button>
+          ) : (
+            <p className="pl-closed">{PLAYLIST.proposteChiuse}</p>
+          )}
+          {open && !person?.eligible && eligible.length > 1 ? (
+            <p className="pl-note">{PLAYLIST.perChiAiuto}</p>
+          ) : null}
+          {open && cap.reached ? (
+            <p className="pl-note">
+              {fillCopy(PLAYLIST.tettoRaggiunto, {
+                limit: String(cap.limit ?? ""),
+              })}
+            </p>
+          ) : null}
+          {view.openToParticipants && spotifyUrl ? (
+            <a
+              className="pl-listen"
+              href={spotifyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <SpotifyIcon tone={theme === "dark" ? "black" : "white"} size={22} />
+              {PLAYLIST.ascoltaSuSpotify}
+            </a>
+          ) : null}
+          {personId ? (
+            <button
+              type="button"
+              className="pl-mine"
+              onClick={() => setSheet("mine")}
+            >
+              <span className="pl-mine__label">
+                {PLAYLIST.leTueProposte} · {countMyEntries(view.mine, personId)}
+              </span>
+              <PlaylistIcon name="chevron-right" width={18} height={18} />
+            </button>
+          ) : null}
+          {view.syncDelayed ? (
+            <p className="pl-note">{PLAYLIST.attesaSync}</p>
+          ) : null}
+          {error ? (
+            <p className="pl-note pl-note--warn" role="alert">
+              {error}
+            </p>
+          ) : null}
+        </div>
+
+        {songs.length === 0 ? (
+          <p className="pl-note pl-note--page">{PLAYLIST.elencoVuoto}</p>
+        ) : (
+          <ol className="pl-tracks">
+            {songs.map((song, index) => {
+              const own = song.mine.length > 0;
+              const ownForPerson = song.mine.includes(personId);
+              return (
+                <li className="pl-track" key={song.trackId}>
+                  <span className="pl-track__n" aria-hidden="true">
+                    {index + 1}
+                  </span>
+                  <SongCover cover={coverOf(song.trackId, song.cover)} size={48} />
+                  <div className="pl-track__text">
+                    <p className={`pl-track__title${own ? " pl-track__title--own" : ""}`}>
+                      {own ? <span className="pl-owndot" aria-hidden="true" /> : null}
+                      <span>{song.title}</span>
+                      {own ? <span className="sr-only"> ({PLAYLIST.tua})</span> : null}
+                    </p>
+                    <p className="pl-track__artists">
+                      {song.explicit ? (
+                        <span
+                          className="pl-explicit"
+                          title={PLAYLIST.espliciti}
+                          aria-label={PLAYLIST.espliciti}
+                        >
+                          E
+                        </span>
+                      ) : null}
+                      <span>{artistsLine(song.artists)}</span>
+                    </p>
+                  </div>
+                  {song.supporters > 1 ? (
+                    <span className="pl-track__count">+{song.supporters - 1}</span>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="pl-iconbtn pl-iconbtn--plain"
+                    aria-label={fillCopy(PLAYLIST.menuCanzone, { titolo: song.title })}
+                    aria-haspopup="dialog"
+                    onClick={() => setMenuSong(song)}
+                    data-own={ownForPerson ? "1" : undefined}
+                  >
+                    <PlaylistIcon name="dots" width={22} height={22} />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+
+      {!sheet && !menuSong ? toastNode(false) : null}
+
+      {sheet === "search" && personId ? (
+        <PlaylistSearchSheet
+          key={personId}
+          stakeId={stakeId}
+          activityId={activityId}
+          momentId={momentId}
+          registrationId={personId}
+          personName={person?.displayName ?? ""}
+          theme={theme}
+          canSearch={view.canSearch}
+          cap={cap}
+          onPropose={propose}
+          onRequest={requestSong}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {sheet === "mine" && personId ? (
+        <MyProposalsSheet
+          entries={myForPerson.map((entry) => ({
+            ...entry,
+            cover: coverOf(entry.trackId, entry.cover),
+          }))}
+          registrationId={personId}
+          personName={person?.displayName ?? ""}
+          cap={cap}
+          theme={theme}
+          busy={busy}
+          closed={!open}
+          toast={toastNode(true)}
+          onWithdraw={(entry) => void withdraw(entry)}
+          onClose={() => setSheet(null)}
+        />
+      ) : null}
+      {menuSong ? (
+        <SongMenuSheet
+          song={{ ...menuSong, cover: coverOf(menuSong.trackId, menuSong.cover) }}
+          mineEntry={personId ? mineOnSong(menuSong) : null}
+          theme={theme}
+          busy={busy || !personId}
+          toast={toastNode(true)}
+          onWithdraw={(entry) => void withdraw(entry)}
+          onReport={(song) => void report(song)}
+          onClose={() => setMenuSong(null)}
+        />
+      ) : null}
+    </div>
+  );
+}

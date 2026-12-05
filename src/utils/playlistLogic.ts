@@ -304,3 +304,91 @@ export function spotifySearchUrl(title: string, artist: string) {
   const q = `${title} ${artist}`.trim().slice(0, 120);
   return `https://open.spotify.com/search/${encodeURIComponent(q)}`;
 }
+
+// ---------------------------------------------------------------------------
+// Ritorno dall'autorizzazione di Spotify
+// ---------------------------------------------------------------------------
+
+export const SPOTIFY_RETURN_KEY = "gugd.spotify.return";
+const RETURN_MAX_AGE_MS = 15 * 60 * 1000;
+const ADMIN_PATH = /^\/admin(?:\/[A-Za-z0-9_-]{1,100}){0,4}(?:\?tab=program)?$/;
+
+/** Solo un indirizzo interno dell'area admin: mai un URL preso dalla query. */
+export function safeAdminReturn(path: unknown): string | null {
+  return typeof path === "string" && path.length <= 200 && ADMIN_PATH.test(path)
+    ? path
+    : null;
+}
+
+/** L'indirizzo salvato prima di partire, valido solo per quello `state`. */
+export function readSpotifyReturn(
+  storage: Pick<StorageLike, "getItem"> | null | undefined,
+  state: string,
+  now: number,
+): string | null {
+  try {
+    const raw = storage?.getItem(SPOTIFY_RETURN_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as { state?: unknown; path?: unknown; at?: unknown };
+    if (saved.state !== state || typeof saved.at !== "number") return null;
+    if (now - saved.at > RETURN_MAX_AGE_MS || now < saved.at) return null;
+    return safeAdminReturn(saved.path);
+  } catch {
+    return null;
+  }
+}
+
+export function writeSpotifyReturn(
+  storage: StorageLike | null | undefined,
+  state: string,
+  path: string,
+  now: number,
+) {
+  const safe = safeAdminReturn(path);
+  if (!safe) return false;
+  try {
+    storage?.setItem(SPOTIFY_RETURN_KEY, JSON.stringify({ state, path: safe, at: now }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Solo la pagina di consenso di Spotify: il server la dà, ma si controlla. */
+export function isSpotifyAuthorizeUrl(url: string) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === "accounts.spotify.com";
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Inversi delle azioni dei dirigenti (toast "Annulla")
+// ---------------------------------------------------------------------------
+
+export type SongAdminAction =
+  | "approve"
+  | "backToPending"
+  | "reject"
+  | "remove"
+  | "restore";
+
+/** L'azione che riporta una canzone com'era; `before` = decisione di partenza. */
+export function inverseSongAction(
+  action: SongAdminAction,
+  before: string,
+): SongAdminAction {
+  switch (action) {
+    case "approve":
+    case "reject":
+      return "backToPending";
+    case "remove":
+      return "restore";
+    case "restore":
+      return "remove";
+    default:
+      return before === "rejected" ? "reject" : "approve";
+  }
+}

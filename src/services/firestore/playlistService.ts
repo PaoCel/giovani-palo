@@ -8,25 +8,36 @@ import type {
   PlaylistSongActionResponse,
   ReportSongResponse,
   SearchSongsResponse,
+  SongCover,
   SpotifyConnectRequest,
   SpotifyConnectionResponse,
   SpotifyFinishResponse,
   SpotifyStartResponse,
 } from "@/types/moments";
 
+// Every callable and action name lives here: when the server contract moves
+// (coordinator: playlistParticipant / playlistAdmin, covers as a separate
+// action) only these constants change.
+export const PLAYLIST_CALLABLES = {
+  participant: "playlistParticipant",
+  admin: "playlistAdmin",
+  connect: "spotifyConnect",
+} as const;
+export const PLAYLIST_COVERS_ACTION = "covers";
+
 const participantCall = httpsCallable<Record<string, unknown>, unknown>(
   functions,
-  "momentsParticipant",
+  PLAYLIST_CALLABLES.participant,
   { timeout: 30_000 },
 );
 const adminCall = httpsCallable<Record<string, unknown>, unknown>(
   functions,
-  "momentsAdmin",
+  PLAYLIST_CALLABLES.admin,
   { timeout: 30_000 },
 );
 const connectCall = httpsCallable<Record<string, unknown>, unknown>(
   functions,
-  "spotifyConnect",
+  PLAYLIST_CALLABLES.connect,
   { timeout: 30_000 },
 );
 
@@ -90,6 +101,26 @@ export const playlistService = {
   ) {
     return (await participantCall({ ...request, stakeId, activityId }))
       .data as ReportSongResponse;
+  },
+
+  /** Covers load apart from the view, progressively: trackId -> cover. */
+  async covers(
+    stakeId: string,
+    activityId: string,
+    momentId: string,
+    trackIds: string[],
+  ) {
+    return (
+      (
+        await participantCall({
+          action: PLAYLIST_COVERS_ACTION,
+          stakeId,
+          activityId,
+          momentId,
+          trackIds,
+        })
+      ).data as { covers: Record<string, SongCover | null> }
+    ).covers;
   },
 
   // --- admin -------------------------------------------------------------

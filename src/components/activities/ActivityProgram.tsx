@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { useAuth } from "@/hooks/useAuth";
 import { momentsService } from "@/services/firestore/momentsService";
 import { fillCopy } from "@/copy/parole";
-import { MOMENTI } from "@/copy/momenti";
+import { MOMENTI, PLAYLIST } from "@/copy/momenti";
 import type {
   MomentParticipantRequest,
   MomentsContext,
@@ -12,6 +13,7 @@ import type {
 import { getAdminActionError } from "@/utils/adminErrors";
 import { formatDateTime } from "@/utils/formatters";
 import { ProgramAgendaMark } from "./ProgramAgendaMark";
+import { SpotifyAttribution } from "@/components/playlist/SpotifyMark";
 import "@/styles/activity-program.css";
 
 const time = (value: string) =>
@@ -246,6 +248,57 @@ function ProgramContent({
         const entry = moment.entries.find(
           (item) => item.registrationId === personId,
         );
+        // Un momento playlist ha molte proposte per persona: niente "entry".
+        if (moment.type === "playlist") {
+          if (moment.restricted || !moment.playlistView) return null;
+          const heading = day(moment.startsAt),
+            showDay = heading !== previousDay;
+          previousDay = heading;
+          const nowMs =
+            clock.current.server + performance.now() - clock.current.monotonic;
+          const isOpen =
+            moment.status === "published" &&
+            moment.participation &&
+            nowMs >= Date.parse(moment.participation.opensAt) &&
+            nowMs < Date.parse(moment.participation.closesAt);
+          const songs = moment.playlistView.songs.length;
+          return (
+            <div key={moment.id} className="moments-day">
+              {showDay ? <h3>{heading}</h3> : null}
+              <article className="moment-card moment-card--signup moment-card--playlist">
+                <div className="moment-card__title">
+                  <span className="moment-card__time">
+                    {time(moment.startsAt)}
+                  </span>
+                  <div className="moment-card__body">
+                    <h4>{moment.title}</h4>
+                    <p className="moments-hint">
+                      {songs === 0
+                        ? PLAYLIST.cardNessunaCanzone
+                        : songs === 1
+                          ? PLAYLIST.unaCanzone
+                          : fillCopy(PLAYLIST.nCanzoni, { n: String(songs) })}
+                      {" · "}
+                      {isOpen && moment.participation
+                        ? fillCopy(PLAYLIST.cardAperta, {
+                            data: formatDateTime(moment.participation.closesAt),
+                          })
+                        : PLAYLIST.cardChiusa}
+                    </p>
+                  </div>
+                </div>
+                {moment.description ? <p>{moment.description}</p> : null}
+                <SpotifyAttribution tone="black" label={PLAYLIST.con} />
+                <Link
+                  className="button button--primary"
+                  to={`/activities/${activityId}/playlist/${moment.id}`}
+                >
+                  {isOpen ? PLAYLIST.aggiungi : PLAYLIST.apri}
+                </Link>
+              </article>
+            </div>
+          );
+        }
         if (moment.restricted && !entry) return null;
         const heading = day(moment.startsAt),
           showDay = heading !== previousDay;
