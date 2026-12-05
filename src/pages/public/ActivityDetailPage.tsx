@@ -31,6 +31,8 @@ import { getPublicEventState, getRegistrationCountdown } from "@/utils/publicEve
 import { canManageFamily } from "@/utils/family";
 import { getRegistrationLookupFromSession } from "@/utils/session";
 import { resolvePublicStakeId } from "@/utils/stakeSelection";
+import { looksLikeActivityId, pickActivityBySlug } from "@/utils/activitySlug";
+import { stakesService } from "@/services/firestore/stakesService";
 import {
   getAbsoluteUrl,
   getActivityPath,
@@ -52,6 +54,8 @@ interface ActivityDetailData {
   event: Awaited<ReturnType<typeof eventsService.getPublicEventById>>;
   formConfig: Awaited<ReturnType<typeof eventFormsService.getFormConfig>> | null;
   registration: Awaited<ReturnType<typeof registrationsService.getRegistrationById>>;
+  /** Link corto (/activities/gran-gala): indirizzo vero dell'attività. */
+  redirectTo?: string;
 }
 
 const initialData: ActivityDetailData = {
@@ -89,6 +93,25 @@ export function ActivityDetailPage() {
         return initialData;
       }
 
+      // Link corto con lo slug: si cerca fra le attività pubbliche (la lista
+      // già letta da home e catalogo, nessuna regola nuova) e si passa
+      // all'indirizzo con l'id, che usano iscrizione, playlist e condivisione.
+      if (!looksLikeActivityId(eventId)) {
+        const stakeIds = requestedStakeId
+          ? [requestedStakeId]
+          : (await stakesService.listActiveStakes()).map((stake) => stake.id);
+        const events = await eventsService.listPublicEventsForStakes(stakeIds);
+        const match = pickActivityBySlug(
+          events,
+          eventId,
+          new Date().toISOString(),
+          session?.profile.stakeId,
+        );
+        if (match) {
+          return { ...initialData, redirectTo: getActivityPath(match.id, match.stakeId) };
+        }
+      }
+
       const stakeId = await resolvePublicStakeId(requestedStakeId || session?.profile.stakeId);
       const lookup = getRegistrationLookupFromSession(session);
       const hasLookup = Boolean(lookup.userId || lookup.anonymousUid);
@@ -123,6 +146,10 @@ export function ActivityDetailPage() {
   );
   // Il conteggio dei record si legge solo da membro del palo dell'attività.
   const { access: membershipAccess } = useStakeMembership(data.stakeId);
+
+  if (!loading && data.redirectTo) {
+    return <Navigate replace to={data.redirectTo} />;
+  }
 
   if (!loading && !data.event) {
     return (
