@@ -71,6 +71,7 @@ test("età: data assente o non valida = sotto i 14; 14 compiuti ok", () => {
   assert.equal(core.canSearchSongs({ profile: { birthDate: "2000-01-01" }, ownRegistration: null, now }), true);
   assert.equal(core.canSearchSongs({ profile: {}, ownRegistration: { birthDate: "2000-01-01" }, now }), true);
   assert.equal(core.canSearchSongs({ profile: { birthDate: "2020-01-01" }, ownRegistration: { birthDate: "2000-01-01" }, now }), false);
+  assert.equal(core.canSearchSongs({ profile: { birthDate: "" }, ownRegistration: { birthDate: "2000-01-01" }, now }), true, "data vuota nel profilo: vale quella dell iscrizione");
   assert.equal(core.canSearchSongs({ profile: {}, ownRegistration: null, now }), false);
 });
 test("query di ricerca: normalizzata, 2-80 caratteri, niente controlli", () => {

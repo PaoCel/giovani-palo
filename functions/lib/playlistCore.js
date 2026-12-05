@@ -88,7 +88,7 @@ function capReached(used, max) {
 // birthDate. A missing or invalid date counts as under 14: a parent account
 // with no date uses the free-text request instead.
 function canSearchSongs({ profile, ownRegistration, now }) {
-  return isAtLeastAge(profile?.birthDate ?? ownRegistration?.birthDate, MIN_SEARCH_AGE, now);
+  return isAtLeastAge(profile?.birthDate || ownRegistration?.birthDate, MIN_SEARCH_AGE, now);
 }
 
 // New proposal on a song (existing doc or null). Re-proposing a removed or

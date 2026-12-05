@@ -144,3 +144,21 @@ test("il client non scrive mai token o testo cercato nei log", async () => {
   } finally { Object.assign(console, orig); }
   assert.equal(logged.join("\n").match(/SECRET-AT|testo-privato/), null);
 });
+
+test("cifratura: tag accorciato rifiutato anche se il tag corto fosse valido", () => {
+  const blob = sc.encryptToken("RT", KEY, "palo-1");
+  const [v, iv, tag, body] = blob.split(".");
+  const short = Buffer.from(tag, "base64url").subarray(0, 4).toString("base64url");
+  assert.throws(() => sc.decryptToken([v, iv, short, body].join("."), KEY, "palo-1"), /token_blob_invalid/u);
+  assert.equal(sc.decryptToken(blob, KEY, "palo-1"), "RT");
+});
+test("la lettura del corpo sta dentro il timeout, anche se il trasporto ignora l'abort", async () => {
+  const { svc } = service(async () => ({ ok: true, status: 200, headers: headers(), text: () => new Promise(() => {}) }), { timeoutMs: 30 });
+  const t0 = Date.now();
+  await rejectsKind(svc.getMe("tok"), "unavailable");
+  assert.ok(Date.now() - t0 < 1000);
+});
+test("ricollocamento (market=IT): la lista confronta per l'id originale linked_from", async () => {
+  const { svc } = service(async () => res(200, { items: [{ item: { id: "RELINKED", uri: "spotify:track:RELINKED", type: "track", linked_from: { id: "ORIGINAL" } } }, { item: { id: "PLAIN", uri: "spotify:track:PLAIN", type: "track" } }], next: null }));
+  assert.deepEqual((await svc.listPlaylistItems("tok", "PL1")).map((i) => i.trackId), ["ORIGINAL", "PLAIN"]);
+});

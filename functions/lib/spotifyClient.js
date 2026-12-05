@@ -91,9 +91,13 @@ function decryptToken(blob, secret, stakeId) {
     "aes-256-gcm",
     keyBytes(secret),
     Buffer.from(iv, "base64url"),
+    { authTagLength: 16 },
   );
   decipher.setAAD(Buffer.from(`gugd-spotify:${stakeId}`));
-  decipher.setAuthTag(Buffer.from(tag, "base64url"));
+  const tagBytes = Buffer.from(tag, "base64url");
+  // A shortened tag would weaken the authentication: refuse it.
+  if (tagBytes.length !== 16) throw new Error("token_blob_invalid");
+  decipher.setAuthTag(tagBytes);
   return Buffer.concat([
     decipher.update(Buffer.from(body, "base64url")),
     decipher.final(),
@@ -148,23 +152,31 @@ function createSpotifyService({
 
   async function http(url, { method = "GET", headers = {}, body } = {}) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let timer;
+    // The whole exchange (headers AND body) lives inside the timeout, even if
+    // the transport ignores the abort signal.
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new SpotifyError("unavailable"));
+      }, timeoutMs);
+    });
     let response;
+    let text;
     try {
-      response = await fetchImpl(url, {
-        method,
-        headers,
-        body,
-        signal: controller.signal,
-      });
-    } catch {
-      throw new SpotifyError("unavailable");
+      const exchange = (async () => {
+        response = await fetchImpl(url, { method, headers, body, signal: controller.signal });
+        text = await response.text();
+      })();
+      exchange.catch(() => {});
+      await Promise.race([exchange, deadline]);
+    } catch (error) {
+      throw error?.name === "SpotifyError" ? error : new SpotifyError("unavailable");
     } finally {
       clearTimeout(timer);
     }
     let json = null;
     try {
-      const text = await response.text();
       json = text ? JSON.parse(text) : null;
     } catch {
       json = null;
@@ -371,8 +383,10 @@ function createSpotifyService({
         const r = await http(url, { headers: bearer(token) });
         for (const row of r?.items || []) {
           const t = row?.item || row?.track; // `track` kept for older payloads
+          // With market=IT Spotify may relink a track: `linked_from` is the id
+          // that was added, and the diff compares by that id.
           if (t && t.id && t.type !== "episode")
-            items.push({ trackId: t.id, uri: t.uri, cover: coverFrom(t.album?.images) });
+            items.push({ trackId: t.linked_from?.id || t.id, uri: t.uri, cover: coverFrom(t.album?.images) });
         }
         url = r?.next || null;
       }
