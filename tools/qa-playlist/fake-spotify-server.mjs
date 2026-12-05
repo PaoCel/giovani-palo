@@ -13,13 +13,21 @@
 // Admin QA (stesso server):
 //   POST /__qa/fail   {method, status, reason, retryAfter, times, message}
 //        method: token | me | search | track | playlists.list | playlists.create
-//                | playlists.update | items.get | items.add | items.remove | "*"
+//                | playlists.get | playlists.update | items.get | items.add
+//                | items.remove | "*"
 //        times: quante volte (default 1); status 429 + retryAfter (secondi);
 //        status 429 + reason QUOTA_EXCEEDED; status 400 + reason invalid_grant (token).
 //        {clear:true} svuota i guasti programmati.
 //   POST /__qa/slow   {ms}                    ritardo su ogni risposta (0 = spento)
 //   POST /__qa/account {id, displayName}      account che il prossimo /authorize collega
 //   POST /__qa/authorize {mode, scopes}       mode: ok | deny ; scopes: elenco concesso
+//   POST /__qa/seedPlaylist {name, owner, titles, trackIds, public}
+//                                             playlist che l'account ha già (non creata
+//                                             dall'app), piena dei brani indicati
+//   POST /__qa/externalAdd {playlistId, trackId | title}
+//                                             un collaboratore aggiunge un brano col link
+//   POST /__qa/externalRemove {playlistId, trackId | title}
+//                                             un collaboratore toglie un brano (tutte le copie)
 //   POST /__qa/reset                          playlist, guasti, ritardo, account
 //   GET  /__qa/state                          playlist, guasti, chiamate recenti
 //   GET  /__qa/catalog                        le canzoni del catalogo (id, titolo, artista, esplicita)
@@ -127,6 +135,7 @@ const state = {
   authorizeMode: "ok",
   scopes: [...ALL_SCOPES],
   nextPlaylist: 1,
+  nextExisting: 1,
   calls: [],
 };
 function load() {
@@ -135,13 +144,14 @@ function load() {
     const saved = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
     state.playlists = new Map((saved.playlists || []).map((p) => [p.id, p]));
     state.nextPlaylist = saved.nextPlaylist || state.playlists.size + 1;
+    state.nextExisting = saved.nextExisting || state.playlists.size + 1;
   } catch {
     /* stato illeggibile: si riparte vuoti */
   }
 }
 function save() {
   if (!STATE_FILE) return;
-  fs.writeFileSync(STATE_FILE, JSON.stringify({ playlists: [...state.playlists.values()], nextPlaylist: state.nextPlaylist }));
+  fs.writeFileSync(STATE_FILE, JSON.stringify({ playlists: [...state.playlists.values()], nextPlaylist: state.nextPlaylist, nextExisting: state.nextExisting }));
 }
 load();
 
@@ -183,7 +193,7 @@ function scriptedFailure(res, method) {
 }
 
 function playlistView(p) {
-  return { id: p.id, name: p.name, description: p.description, public: p.public, collaborative: false, owner: { id: p.owner }, external_urls: { spotify: `https://open.spotify.com/playlist/${p.id}` }, tracks: { total: p.uris.length }, type: "playlist" };
+  return { id: p.id, name: p.name, description: p.description, public: p.public, collaborative: p.collaborative === true, owner: { id: p.owner }, external_urls: { spotify: `https://open.spotify.com/playlist/${p.id}` }, tracks: { total: p.uris.length }, type: "playlist" };
 }
 const trackIdOfUri = (uri) => /^spotify:track:([A-Za-z0-9]{22})$/u.exec(String(uri))?.[1] || null;
 const pageUrl = (pathname, params, offset, limit, total) =>
@@ -240,6 +250,28 @@ async function handle(req, res) {
       state.authorizeMode = body.mode === "deny" ? "deny" : "ok";
       state.scopes = Array.isArray(body.scopes) ? body.scopes.map(String) : [...ALL_SCOPES];
       return send(res, 200, { authorizeMode: state.authorizeMode, scopes: state.scopes });
+    }
+    // Brano del catalogo per id o per titolo esatto.
+    const catalogTrack = (b) => (b.trackId ? trackById.get(String(b.trackId)) : tracks.find((t) => t.name === b.title)) || null;
+    if (path === "/__qa/seedPlaylist" && req.method === "POST") {
+      const owner = /^[a-z0-9.]{2,40}$/u.test(body.owner || "") ? body.owner : state.account.id;
+      const wanted = [...(Array.isArray(body.trackIds) ? body.trackIds.map((trackId) => ({ trackId })) : []), ...(Array.isArray(body.titles) ? body.titles.map((title) => ({ title })) : [])];
+      const found = wanted.map(catalogTrack);
+      if (found.some((t) => !t)) return send(res, 400, { error: "brano non nel catalogo" });
+      const id = `FkEx${String(state.nextExisting++).padStart(18, "0")}`;
+      const p = { id, owner, name: String(body.name || "Playlist esistente").slice(0, 100), description: "", public: body.public !== false, collaborative: body.collaborative === true, uris: found.map((t) => t.uri) };
+      state.playlists.set(id, p);
+      save();
+      return send(res, 200, { ...playlistView(p), link: `https://open.spotify.com/playlist/${id}` });
+    }
+    if ((path === "/__qa/externalAdd" || path === "/__qa/externalRemove") && req.method === "POST") {
+      const p = state.playlists.get(String(body.playlistId || ""));
+      const t = catalogTrack(body);
+      if (!p || !t) return send(res, 400, { error: "playlist o brano sconosciuti" });
+      if (path === "/__qa/externalAdd") p.uris.push(t.uri);
+      else p.uris = p.uris.filter((u) => u !== t.uri);
+      save();
+      return send(res, 200, { ...playlistView(p), items: p.uris.length });
     }
     if (path === "/__qa/reset" && req.method === "POST") {
       state.playlists.clear();
@@ -376,7 +408,11 @@ async function handle(req, res) {
     const op = `${items ? "items" : "playlists"}.${{ GET: "get", POST: "add", PUT: "update", DELETE: "remove" }[req.method] || "?"}`;
     log(op);
     if (scriptedFailure(res, op)) return;
-    if (!p || p.owner !== account) return apiError(res, 404, "Playlist not found");
+    // Una playlist pubblica (o propria) si legge con qualunque token utente;
+    // modificarla resta del proprietario.
+    if (!p || (p.owner !== account && !(p.public && req.method === "GET"))) return apiError(res, 404, "Playlist not found");
+    if (p.owner !== account && req.method !== "GET") return apiError(res, 403, "You cannot modify a playlist you don't own");
+    if (!items && req.method === "GET") return send(res, 200, playlistView(p));
     if (!items && req.method === "PUT") {
       const body = await readBody(req);
       if (typeof body.name === "string") p.name = body.name;

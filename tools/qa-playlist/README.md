@@ -60,6 +60,9 @@ Spotify collegata a "Claudio C." (`claudio.c`), token cifrato con la chiave QA.
 - 2 esplicite in attesa (Fragole e Temporali, Diavolo Gentile), 1 rifiutata
   (Vertigine), 1 tolta (Pioggia sui Tetti).
 - 2 richieste scritte a mano (Luca e Pietro), 1 segnalazione (Estate Infinita).
+- Una playlist che Claudio ha già, "Galà Giovani Palo Demo 2027" (pubblica, 4
+  brani, uno anche nella playlist del sito): il seed ne stampa il link, da
+  incollare nell'editor del momento in "Una che hai già".
 
 ## Finto Spotify (`fake-spotify-server.mjs`, porta 8790)
 
@@ -76,8 +79,13 @@ curl -s -XPOST 127.0.0.1:8790/__qa/slow -d '{"ms":3000}'
 curl -s -XPOST 127.0.0.1:8790/__qa/account -d '{"id":"altro.account","displayName":"Altro Account"}'   # prossimo "Collega" = account diverso
 curl -s -XPOST 127.0.0.1:8790/__qa/authorize -d '{"mode":"deny"}'                                  # o {"scopes":["playlist-read-private"]}
 curl -s -XPOST 127.0.0.1:8790/__qa/reset
+# playlist esistente e collaboratori col link (corpo JSON: serve l'header)
+curl -s -XPOST 127.0.0.1:8790/__qa/seedPlaylist -H 'content-type: application/json' -d '{"name":"Altra","owner":"claudio.c","titles":["Vendemmia"]}'
+curl -s -XPOST 127.0.0.1:8790/__qa/externalAdd -H 'content-type: application/json' -d '{"playlistId":"FkEx000000000000000001","title":"Bussola"}'
+curl -s -XPOST 127.0.0.1:8790/__qa/externalRemove -H 'content-type: application/json' -d '{"playlistId":"FkEx000000000000000001","title":"Bussola"}'
 ```
 
-Metodi: `token me search track playlists.list playlists.create playlists.update
-items.get items.add items.remove *`. Il comando `/authorize` rimanda subito
+Metodi: `token me search track playlists.list playlists.create playlists.get
+playlists.update items.get items.add items.remove *`. Una playlist pubblica di
+un altro account si legge (`GET`) ma non si modifica (403). Il comando `/authorize` rimanda subito
 all'app con `code` e `state`.

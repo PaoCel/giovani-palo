@@ -228,11 +228,23 @@ await participate(R16, { action: "reportSong", registrationId: regIdOf.get("raga
 let remote = [];
 for (let i = 0; i < 40; i += 1) {
   const state = (await json(`${SPOTIFY}/__qa/state`)).body;
-  remote = state.playlists[0]?.items || [];
+  // La playlist creata dall'app ha il marcatore gugd: nella descrizione.
+  remote = state.playlists.find((p) => String(p.description || "").includes("gugd:"))?.items || [];
   if (remote.length === IN_PLAYLIST.length) break;
   await new Promise((ok) => setTimeout(ok, 1500));
 }
 console.log(`Playlist sul finto Spotify: ${remote.length}/${IN_PLAYLIST.length} brani${remote.length === IN_PLAYLIST.length ? "" : " (l'allineamento è ancora in corso o non è partito)"}.`);
+
+// --- 6. playlist che l'account ha già ----------------------------------------------------
+// Pubblica, già piena, mai creata dall'app: si collega dall'editor con "Una che
+// hai già". Una sua canzone è anche in quella del sito (prova "È già in playlist.").
+const existing = (await json(`${SPOTIFY}/__qa/seedPlaylist`, {
+  method: "POST", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ name: "Galà Giovani Palo Demo 2027", owner: QA_FAKE_ACCOUNT.id, titles: ["Il Treno delle Sette", "Mille Stelle Storte", "Cieli di Carta", "Onde di Velluto"] }),
+})).body;
+if (!existing?.link) throw new Error(`Playlist esistente non creata: ${JSON.stringify(existing)}`);
+console.log(`Playlist esistente di ${QA_FAKE_ACCOUNT.displayName}: ${existing.link}`);
+console.log(`  aggiungi un brano come un collaboratore: curl -X POST ${SPOTIFY}/__qa/externalAdd -H 'content-type: application/json' -d '{"playlistId":"${existing.id}","title":"Vendemmia"}'`);
 console.log("Seed completato. Login (password in tools/qa-playlist/README.md):");
 for (const p of LOGINS) console.log(`  ${p.key.padEnd(10)} ${p.email}`);
 process.exit(remote.length === IN_PLAYLIST.length ? 0 : 2);
