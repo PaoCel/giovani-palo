@@ -29,7 +29,7 @@ import { organizationService } from "@/services/firestore/organizationService";
 import { resolvePublicStakeId } from "@/utils/stakeSelection";
 
 const PRIVACY_EMAIL = "privacy@gugditalia.it";
-const LAST_REVIEWED = "26 ottobre 2026";
+const LAST_REVIEWED = "5 dicembre 2026";
 
 export function PrivacyPage() {
   const { data: organization } = useAsyncData(
@@ -239,6 +239,15 @@ export function PrivacyPage() {
             supporto tecnico). Questi trasferimenti avvengono con le clausole contrattuali
             standard della Commissione europea e, per Google, anche con l&apos;adesione al
             Data Privacy Framework UE-USA.
+          </p>
+          <p>
+            <strong>Spotify (Spotify AB, Svezia)</strong>: nelle attività con una playlist, la
+            ricerca dei brani passa dal nostro server, che invia a Spotify solo il testo cercato.
+            I brani scelti finiscono in una playlist privata dell&apos;account Spotify del palo,
+            senza il nome di chi li ha proposti. Le copertine si caricano direttamente da
+            Spotify, che riceve quindi l&apos;indirizzo IP del dispositivo, come per ogni immagine
+            esterna. Spotify tratta questi dati come titolare autonomo, secondo la propria
+            informativa.
           </p>
           <p>
             Nessun servizio di analytics, advertising, tracciamento o profilazione è integrato.
