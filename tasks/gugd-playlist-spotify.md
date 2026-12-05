@@ -1,7 +1,7 @@
 ---
 id: gugd-playlist-spotify
 title: Playlist Spotify come momento dell'attività (gran galà)
-status: backlog
+status: ready
 impact: 2
 urgency: 3
 effort: L
@@ -11,15 +11,15 @@ source: paolo
 opened: 2026-12-05
 started_at:
 touched: 2026-12-05
-due:
+due: 2027-01-10
 blocked_by: []
 branch:
 worktree:
 session:
-stopped_at: ""
-next: ""
+stopped_at: Spec docs/PLAYLIST_SPOTIFY.md con decisioni di Paolo del 2026-12-05; mockup e review Codex in corso in .claude/mockups/playlist-spotify/
+next: Paolo approva i mockup; il fratello crea l app Spotify e Paolo imposta SPOTIFY_CLIENT_SECRET; poi fase 2 server su branch task/gugd-playlist-spotify
 verified: ""
-links: []
+links: ["[docs/PLAYLIST_SPOTIFY.md", "docs/PROGRAMMA_A_MOMENTI.md]"]
 done_at:
 ---
 
