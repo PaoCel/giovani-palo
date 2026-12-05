@@ -16,9 +16,9 @@ blocked_by: ["decisione: Paolo collega la playlist del galà e fa la prova"]
 branch:
 worktree:
 session: f1234309-9864-4298-b6ad-5db07637877a
-stopped_at: "Skeleton di programma e playlist e contatore publishedMoments su main (cfef235), testati (2006 client, 307 emulatore, build, QA browser 390 px); da deployare in prod"
-next: "Con conferma di Paolo: functions momentsAdmin e spotifyConnect, backfill publishedMoments --apply, hosting sw v54"
-verified: "collaudo browser 390 px con emulatori e finto Spotify; deploy verificato (rules live = main, override indici, callable 401 strutturato, sw v52 e privacy live), 2026-12-05; non ancora con Spotify vero né Safari iOS"
+stopped_at: "Skeleton di programma e playlist in produzione il 2026-12-05 da 9f525d1: momentsAdmin e spotifyConnect, publishedMoments del Gran Galà 0->1 (ricontrollo 0 differenze), hosting sw v54, bundle live uguale alla build, callable 401, log senza errori"
+next: "Paolo: guarda lo skeleton dall'attività Gran Galà e dalla playlist, collega e prova; poi condivide"
+verified: "test 2006 client e 307 emulatore, build, QA browser 390 px con Spotify finto rallentato, review indipendente; deploy verificato 2026-12-05; non ancora con Spotify vero né Safari iOS"
 links: [docs/PLAYLIST_SPOTIFY.md, docs/PROGRAMMA_A_MOMENTI.md]
 done_at:
 ---
