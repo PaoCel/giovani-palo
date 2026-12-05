@@ -33,6 +33,54 @@ const TIMEOUT_MS = 10000;
 const SEARCH_CACHE_MS = 10 * 60 * 1000;
 const COVER_CACHE_MS = 10 * 60 * 1000;
 const DEFAULT_RETRY_AFTER_MS = 30 * 1000;
+
+// Remote tracklist per playlist, cached `ttl` ms: { items, fetchedAt } where
+// fetchedAt is when the read was SENT (what it shows is at least that recent).
+// Equal reads in flight coalesce; `fresh` always sends a new read. `forget`
+// drops the entry (and the read in flight), and a read
+// sent before the forget never writes its older answer back.
+function createPlaylistTracksCache({ list, now, ttl = COVER_CACHE_MS, max = 200, onItems = () => {} }) {
+  const cache = new Map(); // playlistId -> { items, fetchedAt, exp, seq }
+  const inflight = new Map(); // playlistId -> { run, seq }
+  const forgotten = new Map(); // playlistId -> seq of the last forget
+  let seq = 0; // orders sends and forgets, whatever the clock says
+  function send(accessToken, playlistId) {
+    const sentAt = now();
+    const mySeq = ++seq;
+    const run = Promise.resolve()
+      .then(() => list(accessToken, playlistId))
+      .then((items) => {
+        const out = { items, fetchedAt: sentAt };
+        const hit = cache.get(playlistId);
+        if ((forgotten.get(playlistId) ?? 0) < mySeq && (!hit || hit.seq < mySeq)) {
+          cache.set(playlistId, { ...out, exp: sentAt + ttl, seq: mySeq });
+          if (cache.size > max) cache.delete(cache.keys().next().value);
+        }
+        onItems(items);
+        return out;
+      })
+      .finally(() => {
+        if (inflight.get(playlistId)?.run === run) inflight.delete(playlistId);
+      });
+    inflight.set(playlistId, { run, seq: mySeq });
+    return run;
+  }
+  return {
+    get({ accessToken, playlistId, fresh = false }) {
+      const hit = cache.get(playlistId);
+      if (!fresh && hit && hit.exp > now()) return Promise.resolve({ items: hit.items, fetchedAt: hit.fetchedAt });
+      // A fresh read never joins one sent before it was asked.
+      const running = inflight.get(playlistId);
+      if (running && !fresh && (forgotten.get(playlistId) ?? 0) < running.seq) return running.run;
+      return send(accessToken, playlistId);
+    },
+    forget(playlistId) {
+      cache.delete(playlistId);
+      forgotten.set(playlistId, ++seq);
+      if (forgotten.size > max) forgotten.delete(forgotten.keys().next().value);
+    },
+  };
+}
 const MAX_RETRY_AFTER_MS = 60 * 60 * 1000;
 
 class SpotifyError extends Error {
@@ -169,10 +217,16 @@ function createSpotifyService({
   const searchCache = new Map();
   const inflight = new Map();
   const coverCache = new Map(); // trackId -> { cover, exp }
-  // playlistId -> { items, exp }: the remote tracklist (covers and the tracks
-  // added through the Spotify link), never `added_by`, never persisted.
-  const playlistCache = new Map();
-  const playlistInflight = new Map();
+  // The remote tracklist (covers and the tracks added through the Spotify
+  // link), never `added_by`, never persisted.
+  let service = null;
+  const playlistTracks = createPlaylistTracksCache({
+    list: (accessToken, playlistId) => service.listPlaylistItems(accessToken, playlistId),
+    now,
+    onItems: (items) => {
+      for (const i of items) if (i.cover) coverCache.set(i.trackId, { cover: i.cover, exp: now() + COVER_CACHE_MS });
+    },
+  });
 
   async function http(url, { method = "GET", headers = {}, body } = {}) {
     const controller = new AbortController();
@@ -246,7 +300,7 @@ function createSpotifyService({
     }
   }
 
-  return {
+  service = {
     clientId,
     SpotifyError,
     authorizeUrl({ state, redirectUri }) {
@@ -346,7 +400,7 @@ function createSpotifyService({
       if (missing().length && playlistId && accessToken) {
         let map = null;
         try {
-          const items = await this.getPlaylistTracks({ accessToken, playlistId });
+          const { items } = await this.getPlaylistTracks({ accessToken, playlistId });
           map = new Map(items.map((i) => [i.trackId, i.cover]));
         } catch {
           map = null;
@@ -375,23 +429,15 @@ function createSpotifyService({
     },
 
     // Remote tracklist of a playlist in Spotify's order, cached 10 minutes per
-    // playlist; equal in-flight reads coalesce. Used for covers and, with a
-    // playlist the account already had, to show the tracks added via the link.
-    async getPlaylistTracks({ accessToken, playlistId }) {
-      const hit = playlistCache.get(playlistId);
-      if (hit && hit.exp > now()) return hit.items;
-      if (playlistInflight.has(playlistId)) return playlistInflight.get(playlistId);
-      const run = this.listPlaylistItems(accessToken, playlistId)
-        .then((items) => {
-          playlistCache.set(playlistId, { items, exp: now() + COVER_CACHE_MS });
-          if (playlistCache.size > 200) playlistCache.delete(playlistCache.keys().next().value);
-          for (const i of items)
-            if (i.cover) coverCache.set(i.trackId, { cover: i.cover, exp: now() + COVER_CACHE_MS });
-          return items;
-        })
-        .finally(() => playlistInflight.delete(playlistId));
-      playlistInflight.set(playlistId, run);
-      return run;
+    // playlist: { items, fetchedAt } (ms, when the read was sent). `fresh`
+    // skips the cache. Used for covers and, with a playlist the account already
+    // had, to show and recognise the tracks added through the link.
+    getPlaylistTracks({ accessToken, playlistId, fresh = false }) {
+      return playlistTracks.get({ accessToken, playlistId, fresh });
+    },
+    // After a sync wrote to the playlist: the cached tracklist is no longer true.
+    forgetPlaylist(playlistId) {
+      playlistTracks.forget(playlistId);
     },
 
     // Account-level (admin's token) calls.
@@ -478,6 +524,7 @@ function createSpotifyService({
       });
     },
   };
+  return service;
 }
 
 let defaultService = null;
@@ -498,5 +545,6 @@ module.exports = {
   mapTrack,
   coverFrom,
   createSpotifyService,
+  createPlaylistTracksCache,
   getSpotifyService,
 };

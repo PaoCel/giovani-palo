@@ -3,7 +3,7 @@
 // scripted per method through `fail`, `hooks` and `loseResponse`.
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { SpotifyError, encryptToken, decryptToken } = require("../../lib/spotifyClient.js");
+const { SpotifyError, encryptToken, decryptToken, createPlaylistTracksCache } = require("../../lib/spotifyClient.js");
 
 export const TEST_KEY = Buffer.alloc(32, 7).toString("base64");
 export const tid = (n) => `T${String(n).padStart(21, "0")}`; // 22 alphanumeric chars
@@ -22,6 +22,7 @@ export function createFakeSpotify() {
     refreshToken: "RT-1",
     nextPlaylist: 1,
     clientId: "test-client",
+    now: () => Date.now(), // the harness points it at its clock
     addTrack(n, extra = {}) {
       const id = tid(n);
       fake.tracks.set(id, {
@@ -93,6 +94,7 @@ export function createFakeSpotify() {
     const hook = fake.hooks.get(method);
     if (hook) await hook(args);
   }
+  const playlistTracks = createPlaylistTracksCache({ list: (token, id) => fake.listPlaylistItems(token, id), now: () => fake.now() });
   const lost = (method) => {
     if (fake.loseResponse.has(method)) throw new SpotifyError("unavailable");
   };
@@ -162,10 +164,15 @@ export function createFakeSpotify() {
         };
       });
     },
-    // Remote tracklist: no cache in the fake (the real client caches 10 minutes).
-    async getPlaylistTracks({ playlistId }) {
-      await enter("getPlaylistTracks", { playlistId });
-      return fake.listPlaylistItems(null, playlistId);
+    // Remote tracklist with the real client's 10-minute cache, on the clock the
+    // harness sets (`fake.now`): a stale answer is what production would see.
+    async getPlaylistTracks({ playlistId, fresh = false }) {
+      await enter("getPlaylistTracks", { playlistId, fresh });
+      return playlistTracks.get({ accessToken: null, playlistId, fresh });
+    },
+    forgetPlaylist(playlistId) {
+      fake.calls.push({ method: "forgetPlaylist", args: { playlistId } });
+      playlistTracks.forget(playlistId);
     },
     async addItems(token, id, uris) {
       await enter("addItems", { id, uris });

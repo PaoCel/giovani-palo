@@ -64,9 +64,12 @@ const LINK_MAX_LENGTH = 300;
 function parsePlaylistLink(value) {
   const bad = () => new HttpsError("invalid-argument", "Incolla il link di una playlist di Spotify.", { reason: "invalid_link" });
   if (typeof value !== "string" || value.length > LINK_MAX_LENGTH) throw bad();
+  // Only the spaces a copy and paste leaves around the link are dropped; the
+  // rest must be one of the two canonical forms, ASCII only: no other host or
+  // scheme, no /user/ paths, no fragment, nothing between the id and the query.
   const text = value.trim();
-  const uri = /^spotify:playlist:([A-Za-z0-9]+)$/u.exec(text);
-  const web = /^https:\/\/open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?playlist\/([A-Za-z0-9]+)\/?(?:\?[^\s#]*)?(?:#\S*)?$/iu.exec(text);
+  const uri = /^spotify:playlist:([A-Za-z0-9]{22})$/.exec(text);
+  const web = /^https:\/\/open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[A-Za-z]{2})?\/)?playlist\/([A-Za-z0-9]{22})\/?(?:\?[A-Za-z0-9._~%=&-]*)?$/.exec(text);
   const id = uri?.[1] || web?.[1];
   if (!id || !PLAYLIST_ID.test(id)) throw bad();
   return id;
@@ -94,12 +97,25 @@ function requestEntryId(registrationId, requestId) {
   const n = createHash("sha256").update(requestId).digest("hex").slice(0, 12);
   return `${registrationId}__req_${n}`;
 }
+// Supporters whose entry uses the cap (`capExempt` entries do not). Songs
+// saved before the field never had exempt entries: all their supporters pay.
+function payingOf(song) {
+  if (!song) return 0;
+  return Number.isFinite(song.payingSupporters) ? song.payingSupporters : song.supporters || 0;
+}
+// Wanted in the Spotify playlist: a decision that lets it in and at least one
+// active supporter who is not exempt. `supporters` stays the total of the
+// votes (most voted); a track supported only by exempt entries (added through
+// the link) is never put back by the app.
 function isInPlaylist(song) {
-  return (
-    !!song &&
-    (song.decision === "auto" || song.decision === "approved") &&
-    (song.supporters || 0) > 0
-  );
+  return !!song && (song.decision === "auto" || song.decision === "approved") && payingOf(song) > 0;
+}
+// An entry's song as its owner sees it: in the playlist when the app wants it
+// there or, for an exempt entry (a track added through the link), while it was
+// not rejected or removed. The view refines the second case with Spotify.
+function entryInPlaylist(entry, song) {
+  if (isInPlaylist(song)) return true;
+  return !!entry && !!song && entry.capExempt === true && entry.status === "active" && countsTowardCap(song.decision);
 }
 function countsTowardCap(decision) {
   return decision !== "rejected" && decision !== "removed";
@@ -196,17 +212,20 @@ function computeSyncDiff({ desired, remote, managed, claim = true }) {
 }
 // Tracklist of a playlist the account already had, as the kids see it: the
 // remote tracks in Spotify's order (once each), then the app's songs that are
-// wanted but not synced yet. `appSongs` are the app's rows (already sorted);
-// `remoteItems` come from the remote read and never carry who added them.
-// A remote track without an app row is `fromLink`: no actions on it.
-function mergeRemoteTracklist(appSongs, remoteItems) {
+// wanted but not synced yet. `appSongs` are the app's wanted rows (already
+// sorted); `remoteItems` come from the remote read and never carry who added
+// them. A remote track without an app row is `fromLink`: no actions on it
+// except the viewer's own (`mineOf`). `hide` lists remote tracks the read may
+// show only because it is older than the app's last change.
+function mergeRemoteTracklist(appSongs, remoteItems, { mineOf = () => [], hide = new Set() } = {}) {
   const byId = new Map(appSongs.map((s) => [s.trackId, s]));
   const seen = new Set();
   const out = [];
   for (const item of remoteItems) {
     if (!item?.trackId || seen.has(item.trackId)) continue;
-    seen.add(item.trackId);
     const app = byId.get(item.trackId);
+    if (!app && hide.has(item.trackId)) continue;
+    seen.add(item.trackId);
     if (app) {
       out.push({ ...app, cover: app.cover || item.cover || null, fromLink: false });
       continue;
@@ -219,7 +238,7 @@ function mergeRemoteTracklist(appSongs, remoteItems) {
       spotifyUrl: `https://open.spotify.com/track/${item.trackId}`,
       durationMs: Number.isFinite(item.durationMs) ? item.durationMs : null,
       supporters: 0,
-      mine: [],
+      mine: [...mineOf(item.trackId)],
       reportedByMe: false,
       cover: item.cover || null,
       fromLink: true,
@@ -398,6 +417,8 @@ module.exports = {
   reportId,
   requestEntryId,
   isInPlaylist,
+  payingOf,
+  entryInPlaylist,
   countsTowardCap,
   capReached,
   canSearchSongs,

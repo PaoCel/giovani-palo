@@ -278,6 +278,9 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
       )
         throw new StaleWorker("generation");
     };
+    // Whether this pass wrote to Spotify: the finish then stamps
+    // `remoteChangedAt`, so a remote tracklist read before it is not trusted.
+    let wrote = false;
     try {
       for (let loop = 0; loop < MAX_LOOPS; loop += 1) {
         const momentSnap = await momentRef.get();
@@ -348,8 +351,15 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
             await guard(generation);
             const opRef = momentRef.collection("syncOps").doc(randomUUID());
             await opRef.set({ type, trackIds: part, generation, fence: lease.fence, status: "inflight", createdAt: Timestamp.fromDate(clock()) });
-            if (type === "remove") await spotify.removeItems(token, pl.spotifyPlaylistId, part.map(uriOf));
-            else await spotify.addItems(token, pl.spotifyPlaylistId, part.map(uriOf));
+            wrote = true;
+            try {
+              if (type === "remove") await spotify.removeItems(token, pl.spotifyPlaylistId, part.map(uriOf));
+              else await spotify.addItems(token, pl.spotifyPlaylistId, part.map(uriOf));
+            } finally {
+              // The cached tracklist of this instance is no longer true (even
+              // when the answer is lost, the write may have landed).
+              spotify.forgetPlaylist?.(pl.spotifyPlaylistId);
+            }
             for (const id of part) {
               const ref = momentRef.collection("managedUris").doc(id);
               if (type === "remove") await ref.delete();
@@ -389,7 +399,14 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
           if (((curState.exists ? curState.data() : {}).desiredRevision || 0) !== rev) return "again";
           tx.set(
             stateRef,
-            { syncedRevision: rev, syncedName: moment.title, syncState: "ok", syncError: null, nextSyncAt: null },
+            {
+              syncedRevision: rev,
+              syncedName: moment.title,
+              syncState: "ok",
+              syncError: null,
+              nextSyncAt: null,
+              ...(wrote ? { remoteChangedAt: Timestamp.fromDate(clock()) } : {}),
+            },
             { merge: true },
           );
           return "done";

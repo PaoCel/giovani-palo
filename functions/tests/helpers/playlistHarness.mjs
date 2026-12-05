@@ -29,6 +29,7 @@ export function createHarness(prefix) {
   h.clock = () => new Date(h.currentTime);
   h.setTime = (iso) => { h.currentTime = new Date(iso); };
   h.fake = createFakeSpotify();
+  h.fake.now = () => h.clock().getTime();
   h.runId = randomUUID().slice(0, 10);
   h.stakeId = `qa-${prefix}-${h.runId}`;
   h.actors = {};
