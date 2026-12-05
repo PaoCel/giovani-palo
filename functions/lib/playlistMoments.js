@@ -713,12 +713,19 @@ function createPlaylistAdmin(deps) {
       const [snap, integSnap] = await tx.getAll(momentRef, integRef);
       const moment = playlistOrThrow(snap);
       if (moment.lastRequestId === input.requestId && moment.updatedBy === uid) return;
-      if (moment.revision !== input.expectedRevision) throw momentChanged();
-      if (core.playlistSource(moment.playlist) !== "existing")
-        throw new HttpsError("failed-precondition", "La playlist è già una playlist nuova del sito.", { reason: "not_existing" });
       const integ = integSnap.exists ? integSnap.data() : null;
-      if (moment.status !== "draft" && (!integ || integ.status !== "connected"))
-        throw notConnected(integ, "Collega Spotify per creare la playlist.");
+      const needsSpotify = () => {
+        if (!integ || integ.status !== "connected") throw notConnected(integ, "Collega Spotify per creare la playlist.");
+      };
+      if (core.playlistSource(moment.playlist) !== "existing") {
+        // An earlier attempt already switched to a new playlist but the
+        // creation did not finish (lease busy, Spotify down): carry on with it,
+        // nothing to write. A published moment is never left without one.
+        if (moment.status !== "draft" && !moment.playlist?.spotifyPlaylistId) return needsSpotify();
+        throw new HttpsError("failed-precondition", "La playlist è già una playlist nuova del sito.", { reason: "not_existing" });
+      }
+      if (moment.revision !== input.expectedRevision) throw momentChanged();
+      if (moment.status !== "draft") needsSpotify();
       tx.update(momentRef, {
         "playlist.spotifyPlaylistId": null,
         "playlist.spotifyUrl": null,
@@ -1343,17 +1350,20 @@ function createPlaylistParticipant(deps) {
     let nextSong = song;
     if (song) {
       const supporters = Math.max(0, (song.supporters || 0) - 1);
+      const payingSupporters = Math.max(0, core.payingOf(song) - (current.capExempt === true ? 0 : 1));
       // A re-proposal that loses its only supporter goes back to its old decision.
       const revert = song.reproposed === true && supporters === 0 && song.decision === "pending";
       nextSong = {
         ...song,
         supporters,
+        payingSupporters,
         ...(revert ? { decision: song.decisionPrevious, decisionPrevious: song.decision, reproposed: false, revision: (song.revision || 0) + 1 } : {}),
         updatedAt: ts,
       };
       nextSong.inPlaylist = core.isInPlaylist(nextSong);
       tx.update(songRef, {
         supporters,
+        payingSupporters,
         decision: nextSong.decision,
         decisionPrevious: nextSong.decisionPrevious ?? null,
         reproposed: nextSong.reproposed === true,
@@ -1444,11 +1454,13 @@ function createPlaylistParticipant(deps) {
           decisionPrevious: outcome.decisionPrevious,
           reproposed: outcome.reproposed ? true : loaded.song.reproposed === true,
           supporters: (loaded.song.supporters || 0) + 1,
+          payingSupporters: core.payingOf(loaded.song) + (loaded.current.capExempt === true ? 0 : 1),
           revision: (loaded.song.revision || 0) + (outcome.reproposed ? 1 : 0),
         };
         nextSong.inPlaylist = core.isInPlaylist(nextSong);
         tx.update(loaded.songRef, {
           supporters: nextSong.supporters,
+          payingSupporters: nextSong.payingSupporters,
           decision: nextSong.decision,
           decisionPrevious: nextSong.decisionPrevious ?? null,
           reproposed: nextSong.reproposed === true,
@@ -1547,7 +1559,9 @@ async function setEntriesActive(tx, { momentRef, moment, entries, active, reason
       updatedAt: ts,
     });
     if (song && !parked) {
+      const paying = core.payingOf(song);
       song.supporters = Math.max(0, (song.supporters || 0) + (active ? 1 : -1));
+      song.payingSupporters = Math.max(0, paying + (data.capExempt === true ? 0 : active ? 1 : -1));
       touched.add(data.trackId);
     }
   }
@@ -1556,7 +1570,12 @@ async function setEntriesActive(tx, { momentRef, moment, entries, active, reason
   for (const id of touched) {
     const song = songs.get(id);
     song.inPlaylist = core.isInPlaylist(song);
-    tx.update(momentRef.collection("songs").doc(id), { supporters: song.supporters, inPlaylist: song.inPlaylist, updatedAt: ts });
+    tx.update(momentRef.collection("songs").doc(id), {
+      supporters: song.supporters,
+      payingSupporters: song.payingSupporters,
+      inPlaylist: song.inPlaylist,
+      updatedAt: ts,
+    });
     if (song.inPlaylist !== before.get(id)) setChanged = true;
   }
   if (setChanged) sync.bumpDesired(tx, momentRef, stateSnap, now);
