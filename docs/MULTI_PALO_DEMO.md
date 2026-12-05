@@ -93,7 +93,11 @@ limita le mail vere a `paolocelestini23@gmail.com`.
   Gli account li crea solo il seed (Admin SDK); dal 2026-11-05 la build di
   staging non mostra "Crea un account" né Google (`src/utils/accountCreation.ts`). Per riaprire la
   registrazione: `PATCH .../admin/v2/projects/giovani-palo-staging/config?updateMask=client.permissions.disabledUserSignup`
-  con `false`.
+  con `false`, più `VITE_DEMO_SIGNUP_OPEN=true` in `.env.staging` e un deploy
+  dell'hosting, perché la build rimostri "Crea un account" (solo email: Google
+  e l'accesso anonimo sullo staging non sono attivi, e Google resta nascosto).
+  Per richiuderla: `true` sulla stessa chiave, riga tolta da `.env.staging`,
+  deploy dell'hosting.
 - **Primo deploy delle functions** (gen2 su progetto nuovo): serve un Owner per i
   binding IAM (pubsub `serviceAccountTokenCreator`, compute `run.invoker` e
   `eventarc.eventReceiver`), i trigger Firestore falliscono per qualche minuto

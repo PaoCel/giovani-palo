@@ -13,7 +13,7 @@ import { ACCEDI } from "@/copy/accedi";
 import { SONDAGGIO } from "@/copy/sondaggio";
 import { useAuth } from "@/hooks/useAuth";
 import { useKeyboardOpen } from "@/hooks/useKeyboardOpen";
-import { ACCOUNT_CREATION_CLOSED } from "@/utils/accountCreation";
+import { ACCOUNT_CREATION_CLOSED, GOOGLE_SIGN_IN_HIDDEN } from "@/utils/accountCreation";
 import { toUserFacingAuthError } from "@/services/firebase/debug";
 
 export type AuthMode = "login" | "signup";
@@ -430,7 +430,7 @@ export function AuthCredentialsForm({
       ) : null}
 
       <div aria-labelledby={compactLogin || ACCOUNT_CREATION_CLOSED ? `${authIds}-title` : tabIds[mode]} className="auth-panel" id={panelId} role={compactLogin || ACCOUNT_CREATION_CLOSED ? undefined : "tabpanel"}>
-        {ACCOUNT_CREATION_CLOSED ? null : <button
+        {ACCOUNT_CREATION_CLOSED || GOOGLE_SIGN_IN_HIDDEN ? null : <button
           className="auth-google-button"
           disabled={busy}
           onClick={() => void handleGoogleAuth()}
