@@ -114,6 +114,26 @@ function PlaylistContent({
     data?.moments.find((item) => item.id === momentId && item.type === "playlist") ??
     null;
 
+  // Un refresh riuscito mostra l'esito: le intenzioni già visibili si chiudono
+  // (una proposta presente, un ritiro che ha tolto la voce).
+  function settleVisibleIntents(mine: PlaylistMyEntry[]) {
+    const entryIds = new Set(mine.map((entry) => entry.entryId));
+    const proposed = new Set(
+      mine.flatMap((entry) =>
+        entry.kind === "track" && entry.trackId
+          ? [`propose|${entry.registrationId}|${entry.trackId}`]
+          : [
+              `request|${entry.registrationId}|${entry.title.toLowerCase()}|${(entry.artists[0] ?? "").toLowerCase()}`,
+            ],
+      ),
+    );
+    intents.current.settleWhere(
+      (key) =>
+        proposed.has(key) ||
+        (key.startsWith("withdraw|") && !entryIds.has(key.slice(9))),
+    );
+  }
+
   const refresh = useCallback(async () => {
     const mine = ++generation.current;
     try {
@@ -125,7 +145,10 @@ function PlaylistContent({
       };
       setData(result);
       const found = result.moments.find((item) => item.id === momentId);
-      if (found?.playlistView) setView(found.playlistView);
+      if (found?.playlistView) {
+        setView(found.playlistView);
+        settleVisibleIntents(found.playlistView.mine);
+      }
       setPersonId((previous) => {
         const eligible = result.people.filter((person) => person.eligible);
         if (eligible.some((person) => person.registrationId === previous))
@@ -277,14 +300,21 @@ function PlaylistContent({
   async function perform<T>(
     key: string,
     run: (requestId: string) => Promise<T>,
+    { closes = [], undoneId }: { closes?: string[]; undoneId?: string } = {},
   ): Promise<{ ok: true; value: T; requestId: string } | { ok: false; error: string }> {
     if (working.current) return { ok: false, error: MOMENTI.inCorso };
     working.current = true;
     setBusy(true);
+    // Un refresh partito prima della scrittura non deve sovrascrivere la vista nuova.
+    generation.current++;
     const requestId = intents.current.idFor(key);
     try {
       const value = await run(requestId);
       intents.current.settle(key);
+      // Un'azione diversa sulla stessa persona e canzone chiude le intenzioni
+      // vecchie (altrimenti una riproposta riuserebbe la vecchia requestId).
+      for (const other of closes) intents.current.settle(other);
+      if (undoneId) intents.current.settleById(undoneId);
       return { ok: true, value, requestId };
     } catch (failure) {
       const code = String((failure as { code?: string }).code ?? "");
@@ -324,6 +354,7 @@ function PlaylistContent({
           undoOf: receipt.undoOf,
           requestId,
         }),
+      { undoneId: receipt.undoOf },
     );
     if (!mounted.current) return;
     if (result.ok) {
@@ -344,6 +375,7 @@ function PlaylistContent({
       }),
     );
     if (!outcome.ok) return { ok: false as const, error: outcome.error };
+    intents.current.settle(`withdraw|${outcome.value.entry.entryId}`);
     if (!mounted.current) return { ok: true as const };
     setView(outcome.value.playlist);
     const kind = proposalOutcome(outcome.value.entry);
@@ -372,6 +404,7 @@ function PlaylistContent({
         }),
     );
     if (!outcome.ok) return { ok: false as const, error: outcome.error };
+    intents.current.settle(`withdraw|${outcome.value.entry.entryId}`);
     if (!mounted.current) return { ok: true as const };
     setView(outcome.value.playlist);
     setSheet(null);
@@ -394,6 +427,13 @@ function PlaylistContent({
         entryId: entry.entryId,
         requestId,
       }),
+      {
+        closes: [
+          entry.kind === "track" && entry.trackId
+            ? `propose|${entry.registrationId}|${entry.trackId}`
+            : `request|${entry.registrationId}|${entry.title.toLowerCase()}|${(entry.artists[0] ?? "").toLowerCase()}`,
+        ],
+      },
     );
     if (!mounted.current) return;
     if (!outcome.ok) {
@@ -429,6 +469,11 @@ function PlaylistContent({
           trackId: song.trackId,
           requestId,
         }),
+      {
+        closes: [
+          `report|${registrationId}|${song.trackId}|${!removing}`,
+        ],
+      },
     );
     if (!mounted.current) return;
     setMenuSong(null);

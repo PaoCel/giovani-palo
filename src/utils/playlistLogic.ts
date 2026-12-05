@@ -253,19 +253,45 @@ export function isUncertainFailure(code: string) {
   return /deadline-exceeded|unavailable|internal|unknown/.test(code);
 }
 
-export function createIntentStore(newId: () => string) {
-  const ids = new Map<string, string>();
+/** Scadenza delle intenzioni con esito incerto: oltre, si riparte da una requestId nuova. */
+export const INTENT_TTL_MS = 10 * 60 * 1000;
+
+export function createIntentStore(
+  newId: () => string,
+  options: { now?: () => number; ttlMs?: number } = {},
+) {
+  const now = options.now ?? (() => Date.now());
+  const ttlMs = options.ttlMs ?? INTENT_TTL_MS;
+  const ids = new Map<string, { id: string; at: number }>();
+  const alive = (key: string) => {
+    const existing = ids.get(key);
+    if (!existing) return null;
+    if (now() - existing.at >= ttlMs) {
+      ids.delete(key);
+      return null;
+    }
+    return existing;
+  };
   return {
-    /** La stessa intenzione (stessa chiave) riusa l'id finché non si chiude. */
+    /** La stessa intenzione (stessa chiave) riusa l'id finché non si chiude o scade. */
     idFor(key: string) {
-      const existing = ids.get(key);
-      if (existing) return existing;
+      const existing = alive(key);
+      if (existing) return existing.id;
       const id = newId();
-      ids.set(key, id);
+      ids.set(key, { id, at: now() });
       return id;
     },
     settle(key: string) {
       ids.delete(key);
+    },
+    /** Chiude tutte le intenzioni la cui chiave soddisfa il predicato. */
+    settleWhere(predicate: (key: string) => boolean) {
+      for (const key of [...ids.keys()]) if (predicate(key)) ids.delete(key);
+    },
+    /** Chiude l'intenzione che ha usato quella requestId (es. l'annulla di una proposta). */
+    settleById(id: string) {
+      for (const [key, value] of [...ids.entries()])
+        if (value.id === id) ids.delete(key);
     },
     clear() {
       ids.clear();

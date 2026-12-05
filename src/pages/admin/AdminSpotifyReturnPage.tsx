@@ -58,9 +58,7 @@ export function AdminSpotifyReturnPage() {
     void (async () => {
       try {
         const response = await spotifyConnectService.finish(stakeId, code, state);
-        const fromServer = safeAdminReturn(
-          (response as { returnTo?: unknown }).returnTo,
-        );
+        const fromServer = safeAdminReturn(response.returnTo);
         // L'esito (collegato o account diverso da confermare) lo mostra il
         // programma: legge lo stato dal server.
         navigate(saved ?? fromServer ?? "/admin", { replace: true });

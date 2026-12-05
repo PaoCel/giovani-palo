@@ -240,6 +240,10 @@ export const PLAYLIST = {
   bannerPlaylistPersa:
     "La playlist non esiste più su Spotify: creane una nuova.",
   creaNuovaPlaylist: "Crea una nuova playlist",
+  bannerAccountCambiato:
+    "Spotify è collegato a un altro account: crea di nuovo la playlist su questo account.",
+  bannerSpotifyNegato:
+    "Spotify non permette di modificare la playlist: ricollega Spotify.",
   bannerSyncFallita: "La sincronizzazione con Spotify non è riuscita: riproviamo da soli.",
   // Admin: gestione
   gestioneTitolo: "Gestisci la playlist",

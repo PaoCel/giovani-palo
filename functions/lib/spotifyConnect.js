@@ -3,6 +3,7 @@
 // documents are closed to every client by the rules.
 const { getFirestore, Timestamp, FieldValue } = require("firebase-admin/firestore");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const { onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const logger = require("firebase-functions/logger");
 const { randomBytes } = require("node:crypto");
 const { REGION, getAppPublicUrl } = require("./config");
@@ -101,8 +102,11 @@ const mapSpotifyFailure = (error) => {
 
 // After a successful connection the stake's playlist moments are re-aligned at
 // once (the existing sync trigger does the work) instead of waiting up to 5
-// minutes for the sweep. Best effort: the connection is already saved, a
-// failure here is only logged and the sweep stays the safety net.
+// minutes for the sweep. Runs in `onSpotifyConnected`, never inside the
+// callable (it reads every activity and may create playlists: too slow for the
+// client's timeout). Best effort: the connection is already saved, a failure
+// here is only logged and the sweep stays the safety net. Idempotent, so a
+// retried or duplicated delivery is harmless.
 async function wakePlaylistMoments({ db, spotify, clock, uid, stakeId, accountId }) {
   try {
     const sync = require("./playlistSync");
@@ -181,7 +185,7 @@ function createSpotifyConnectHandler({
     if (input.action === "finish") {
       const stateRef = ref.collection("oauthStates").doc(input.state);
       // Single use: the state is consumed before the code is exchanged.
-      const epoch = await runTransactionWithRetry(firestore, async (tx) => {
+      const consumed = await runTransactionWithRetry(firestore, async (tx) => {
         await assertAdmin(tx, firestore, uid, input.stakeId);
         const [state, integ] = await tx.getAll(stateRef, ref);
         const s = state.exists ? state.data() : null;
@@ -195,8 +199,9 @@ function createSpotifyConnectHandler({
         if ((integ.exists ? integ.data().epoch || 0 : 0) !== s.epoch)
           throw new HttpsError("failed-precondition", "Il collegamento è cambiato nel frattempo. Riprova da capo.", { reason: "epoch_changed" });
         tx.delete(stateRef);
-        return s.epoch;
+        return { epoch: s.epoch, returnTo: s.returnTo ?? null };
       });
+      const { epoch, returnTo } = consumed;
       let token, me;
       try {
         token = await service.exchangeCode({ code: input.code, redirectUri: redirectUri() });
@@ -228,7 +233,7 @@ function createSpotifyConnectHandler({
             connectedBy: uid,
             updatedAt: timestamp,
           });
-          return { result: "connected", connection: connectionView({ ...account, status: "connected", epoch: (data?.epoch || 0) + 1, authorizedAt: timestamp }, now) };
+          return { result: "connected", returnTo, connection: connectionView({ ...account, status: "connected", epoch: (data?.epoch || 0) + 1, authorizedAt: timestamp }, now) };
         }
         tx.update(ref, {
           candidate: {
@@ -242,16 +247,14 @@ function createSpotifyConnectHandler({
         });
         return {
           result: "candidate",
+          returnTo,
           current: { accountName: data.accountName || null },
           candidate: { accountName: me.displayName },
         };
       });
-      if (out.result === "connected")
-        await wakePlaylistMoments({ db: firestore, spotify: service, clock, uid, stakeId: input.stakeId, accountId: me.id });
       return out;
     }
 
-    let confirmedAccountId = null;
     const out = await runTransactionWithRetry(firestore, async (tx) => {
       await assertAdmin(tx, firestore, uid, input.stakeId);
       const snap = await tx.get(ref);
@@ -280,7 +283,6 @@ function createSpotifyConnectHandler({
           updatedAt: timestamp,
         };
         tx.update(ref, patch);
-        confirmedAccountId = c.accountId;
         return { connection: connectionView({ ...data, ...patch }, now) };
       }
       // disconnect: running workers stop at their next epoch check.
@@ -294,8 +296,6 @@ function createSpotifyConnectHandler({
       tx.update(ref, patch);
       return { connection: connectionView({ ...data, status: "disconnected", epoch: patch.epoch, candidate: null }, now) };
     });
-    if (input.action === "confirmCandidate")
-      await wakePlaylistMoments({ db: firestore, spotify: service, clock, uid, stakeId: input.stakeId, accountId: confirmedAccountId });
     return out;
   };
 }
@@ -305,4 +305,32 @@ const spotifyConnect = onCall(
   createSpotifyConnectHandler(),
 );
 
-module.exports = { spotifyConnect, createSpotifyConnectHandler, connectionView, redirectUriFor, integrationRef };
+// Fires on a (re)connection only: `connected` and a new `epoch`, so updates of
+// `pausedUntil`, `candidate` or a rotated token never start it.
+function createSpotifyConnectedHandler({ db, clock = () => new Date(), spotify } = {}) {
+  return async (event) => {
+    const before = event.data?.before?.data(),
+      after = event.data?.after?.data();
+    if (!after || after.status !== "connected" || (before?.epoch || 0) === (after.epoch || 0)) return;
+    if (!after.connectedBy || !after.accountId) return;
+    await wakePlaylistMoments({
+      db: db || getFirestore(),
+      spotify: spotify || getSpotifyService(),
+      clock,
+      uid: after.connectedBy,
+      stakeId: event.params.stakeId,
+      accountId: after.accountId,
+    });
+  };
+}
+const onSpotifyConnected = onDocumentUpdated(
+  {
+    region: REGION,
+    timeoutSeconds: 300,
+    secrets: [SPOTIFY_CLIENT_SECRET, SPOTIFY_TOKEN_KEY],
+    document: "stakes/{stakeId}/integrations/spotify",
+  },
+  createSpotifyConnectedHandler(),
+);
+
+module.exports = { onSpotifyConnected, createSpotifyConnectedHandler, spotifyConnect, createSpotifyConnectHandler, connectionView, redirectUriFor, integrationRef };

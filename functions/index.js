@@ -60,6 +60,7 @@ exports.momentsParticipant = activityMoments.momentsParticipant;
 exports.onPlaylistMomentChanged = activityMoments.onPlaylistMomentChanged;
 exports.playlistSyncSweep = activityMoments.playlistSyncSweep;
 exports.spotifyConnect = require("./lib/spotifyConnect").spotifyConnect;
+exports.onSpotifyConnected = require("./lib/spotifyConnect").onSpotifyConnected;
 exports.onMomentRegistrationChanged = activityMoments.onMomentRegistrationChanged;
 exports.onMomentsActivityDeleted = activityMoments.onMomentsActivityDeleted;
 exports.onMomentsUserDeleted = activityMoments.onMomentsUserDeleted;

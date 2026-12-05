@@ -374,8 +374,13 @@ export interface SpotifyStartResponse {
   expiresAt: string;
 }
 export type SpotifyFinishResponse =
-  | { result: "connected"; connection: SpotifyConnection }
-  | { result: "candidate"; current: { accountName: string | null }; candidate: { accountName: string } };
+  | { result: "connected"; connection: SpotifyConnection; returnTo: string | null }
+  | {
+      result: "candidate";
+      current: { accountName: string | null };
+      candidate: { accountName: string };
+      returnTo: string | null;
+    };
 export interface SpotifyConnectionResponse {
   connection: SpotifyConnection;
 }

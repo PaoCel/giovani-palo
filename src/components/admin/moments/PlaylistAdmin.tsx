@@ -23,7 +23,9 @@ import { getAdminActionError } from "@/utils/adminErrors";
 import { formatDateTime } from "@/utils/formatters";
 import {
   artistsLine,
+  createIntentStore,
   errorReason,
+  isUncertainFailure,
   trackUrl,
   inverseSongAction,
   isSpotifyAuthorizeUrl,
@@ -252,6 +254,12 @@ export function PlaylistManageModal({
   const working = useRef(false);
   const toastId = useRef(0);
   const connectionState = useSpotifyConnection(stakeId);
+  const intents = useRef(createIntentStore(() => crypto.randomUUID()));
+  // La vista di gestione non porta la revisione del momento: si tiene l'ultima
+  // nota (la ricreazione la fa salire di uno sul server).
+  const knownRevision = useRef(moment.revision);
+  if (moment.revision > knownRevision.current)
+    knownRevision.current = moment.revision;
 
   const load = useCallback(async () => {
     const mine = ++sequence.current;
@@ -305,19 +313,25 @@ export function PlaylistManageModal({
     call: (requestId: string) => Promise<void>,
     message: string,
     inverse: (() => void) | null,
+    intentKey?: string,
   ) {
     if (working.current) return;
     working.current = true;
     setBusy(true);
     setError(null);
     try {
-      await call(crypto.randomUUID());
+      // Con una chiave, l'esito incerto riusa la stessa requestId al ritentativo.
+      await call(
+        intentKey ? intents.current.idFor(intentKey) : crypto.randomUUID(),
+      );
+      if (intentKey) intents.current.settle(intentKey);
       if (!mounted.current) return;
       await load();
       say(message, inverse ?? undefined);
     } catch (failure) {
       if (!mounted.current) return;
       const code = String((failure as { code?: string }).code ?? "");
+      if (intentKey && !isUncertainFailure(code)) intents.current.settle(intentKey);
       setError(
         code.includes("aborted") || code.includes("failed-precondition")
           ? `${PLAYLIST.erroreCambiataAdmin}`
@@ -574,31 +588,44 @@ export function PlaylistManageModal({
             {PLAYLIST.bannerQuota}
           </p>
         ) : null}
-        {view?.sync.error === "playlist_missing" ? (
+        {view?.sync.error === "playlist_missing" ||
+        view?.sync.error === "account_changed" ? (
           <div className="notice notice--warning" role="alert">
-            <p>{PLAYLIST.bannerPlaylistPersa}</p>
+            <p>
+              {view.sync.error === "playlist_missing"
+                ? PLAYLIST.bannerPlaylistPersa
+                : PLAYLIST.bannerAccountCambiato}
+            </p>
             <button
               type="button"
               className="button button--secondary button--small"
               disabled={busy}
               onClick={() =>
                 void act(
-                  (requestId) =>
-                    playlistService.recreatePlaylist(
+                  async (requestId) => {
+                    await playlistService.recreatePlaylist(
                       stakeId,
                       activityId,
                       moment.id,
-                      moment.revision,
+                      knownRevision.current,
                       requestId,
-                    ),
+                    );
+                    knownRevision.current += 1;
+                  },
                   PLAYLIST.fattoAnnulla,
                   null,
+                  `recreate|${moment.id}`,
                 )
               }
             >
               {PLAYLIST.creaNuovaPlaylist}
             </button>
           </div>
+        ) : null}
+        {view?.sync.error === "spotify_forbidden" ? (
+          <p className="notice notice--warning" role="alert">
+            {PLAYLIST.bannerSpotifyNegato}
+          </p>
         ) : null}
         {toSync > 0 ? (
           <p className="notice notice--info" role="status">

@@ -251,13 +251,21 @@ function ProgramContent({
         );
         // Un momento playlist ha molte proposte per persona: niente "entry".
         if (moment.type === "playlist") {
-          if (moment.restricted || !moment.playlistView) return null;
+          // Momento nascosto o chiuso: resta solo la vista privata delle
+          // proposte del ragazzo (per rivederle e ritirarle).
+          if (
+            !moment.playlistView ||
+            (moment.restricted && moment.playlistView.mine.length === 0)
+          )
+            return null;
+          const restricted = moment.restricted;
           const heading = day(moment.startsAt),
             showDay = heading !== previousDay;
           previousDay = heading;
           const nowMs =
             clock.current.server + performance.now() - clock.current.monotonic;
           const isOpen =
+            !restricted &&
             moment.status === "published" &&
             moment.participation &&
             nowMs >= Date.parse(moment.participation.opensAt) &&
@@ -275,22 +283,32 @@ function ProgramContent({
                     </span>
                     <h4>{moment.title}</h4>
                     <p className="moments-hint">
-                      {songs === 0
-                        ? PLAYLIST.cardNessunaCanzone
-                        : songs === 1
-                          ? PLAYLIST.unaCanzone
-                          : fillCopy(PLAYLIST.nCanzoni, { n: String(songs) })}
-                      {" · "}
-                      {isOpen && moment.participation
-                        ? fillCopy(PLAYLIST.cardAperta, {
-                            data: formatDateTime(moment.participation.closesAt),
-                          })
-                        : PLAYLIST.cardChiusa}
+                      {restricted
+                        ? PLAYLIST.cardChiusa
+                        : (songs === 0
+                            ? PLAYLIST.cardNessunaCanzone
+                            : songs === 1
+                              ? PLAYLIST.unaCanzone
+                              : fillCopy(PLAYLIST.nCanzoni, {
+                                  n: String(songs),
+                                })) +
+                          " · " +
+                          (isOpen && moment.participation
+                            ? fillCopy(PLAYLIST.cardAperta, {
+                                data: formatDateTime(
+                                  moment.participation.closesAt,
+                                ),
+                              })
+                            : PLAYLIST.cardChiusa)}
                     </p>
-                    <SpotifyAttribution tone="black" label={PLAYLIST.con} />
+                    {restricted ? null : (
+                      <SpotifyAttribution tone="black" label={PLAYLIST.con} />
+                    )}
                   </div>
                 </div>
-                {moment.description ? <p>{moment.description}</p> : null}
+                {moment.description && !restricted ? (
+                  <p>{moment.description}</p>
+                ) : null}
                 <Link
                   className="button button--primary"
                   to={`/activities/${activityId}/playlist/${moment.id}`}

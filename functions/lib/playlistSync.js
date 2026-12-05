@@ -74,7 +74,9 @@ async function wakeMomentSync(db, momentRef, accountId, clock = () => new Date()
     if (!pl.spotifyPlaylistId) return "skipped";
     if (pl.accountId && pl.accountId !== accountId) return "recreate";
     const st = snap.data();
-    if (st.syncState === "blocked" && st.syncError !== "account_changed") return "skipped";
+    // Only blocks that depend on the connection are released: a 403 is often a
+    // scope or an unlisted user. Missing playlist / too many songs stay blocked.
+    if (st.syncState === "blocked" && st.syncError !== "account_changed" && st.syncError !== "spotify_forbidden") return "skipped";
     tx.update(stateRefOf(momentRef), {
       desiredRevision: (st.desiredRevision || 0) + 1,
       syncState: "pending",

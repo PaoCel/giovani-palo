@@ -146,6 +146,18 @@ async function playlistWithSong() {
   assert.equal((await h.runSync(a, m)).state, "ok");
   return { a, m, reg, pid: (await h.momentData(a, m)).playlist.spotifyPlaylistId };
 }
+// Runs the onSpotifyConnected handler on the integration change made by `action`
+// (the real trigger gets before/after snapshots of the same document).
+const { createSpotifyConnectedHandler } = h.require("../../lib/spotifyConnect.js");
+const connectedHandler = () => createSpotifyConnectedHandler({ db, clock: h.clock, spotify: fake });
+async function changeAndWake(action) {
+  const before = (await ref().get()).data();
+  const out = await action();
+  const after = (await ref().get()).data();
+  const snap = (data) => ({ data: () => data });
+  await connectedHandler()({ params: { stakeId: h.stakeId }, data: { before: snap(before), after: snap(after) } });
+  return out;
+}
 const runLikeTrigger = (a, m) => h.sync.syncPlaylistMoment({ db, spotify: fake, momentRef: a.moment(m.id), clock: h.clock });
 test("confirmCandidate con account diverso: la playlist si ricrea e la sync parte senza sweep", async () => {
   const { a, m, pid } = await playlistWithSong();
@@ -153,7 +165,7 @@ test("confirmCandidate con account diverso: la playlist si ricrea e la sync part
   fake.account = { id: "acct-2", displayName: "Altro account" };
   assert.equal((await finish(await start())).result, "candidate");
   assert.equal((await h.momentData(a, m)).playlist.spotifyPlaylistId, pid, "finché non conferma, nulla cambia");
-  await h.connect(ADMIN, { action: "confirmCandidate" });
+  await changeAndWake(() => h.connect(ADMIN, { action: "confirmCandidate" }));
   const moment = await h.momentData(a, m);
   assert.notEqual(moment.playlist.spotifyPlaylistId, pid, "playlist nuova");
   assert.equal(moment.playlist.accountId, "acct-2");
@@ -174,25 +186,25 @@ test("stesso account dopo disconnect: le canzoni in sospeso arrivano senza sweep
   assert.deepEqual(fake.remote(pid), [tid(1)]);
   const before = await h.stateData(a, m);
   assert.ok(before.nextSyncAt.toMillis() > h.clock().getTime(), "in attesa del backoff");
-  assert.equal((await finish(await start())).result, "connected");
+  assert.equal((await changeAndWake(async () => finish(await start()))).result, "connected");
   const state = await h.stateData(a, m);
   assert.ok(state.desiredRevision > before.desiredRevision);
   assert.ok(state.nextSyncAt.toMillis() <= h.clock().getTime());
   assert.equal((await runLikeTrigger(a, m)).state, "ok");
   assert.deepEqual(fake.remote(pid).sort(), [tid(1), tid(2)]);
 });
-test("collegamento: un momento bloccato per altro motivo resta bloccato, un errore nel risveglio non rompe la callable", async () => {
+test("collegamento: un momento bloccato per altro motivo resta bloccato, un errore nel risveglio non rompe il trigger", async () => {
   const { a, m } = await playlistWithSong();
   await a.moment(m.id).collection("playlistState").doc("sync").update({ syncState: "blocked", syncError: "playlist_missing", nextSyncAt: null });
   const before = await h.stateData(a, m);
-  assert.equal((await finish(await start())).result, "connected");
+  assert.equal((await changeAndWake(async () => finish(await start()))).result, "connected");
   const state = await h.stateData(a, m);
   assert.deepEqual([state.syncState, state.syncError, state.desiredRevision], ["blocked", "playlist_missing", before.desiredRevision]);
-  // a failing wake-up (here: the activities listing) never fails the connection
+  // a failing wake-up (here: the activities listing) never throws out of the trigger
   const original = db.collection;
   db.collection = (path, ...rest) => { throw new Error("boom"); };
   try {
-    assert.equal((await finish(await start())).result, "connected");
+    assert.equal((await changeAndWake(async () => finish(await start()))).result, "connected");
   } finally {
     db.collection = original;
   }
