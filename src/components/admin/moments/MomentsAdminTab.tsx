@@ -787,6 +787,11 @@ export function MomentsAdminTab({
                         if (mounted.current) setError(MOMENTI.salvatoDaRicaricare);
                       });
                     }}
+                    onFailed={() => {
+                      void load().catch(() => {
+                        if (mounted.current) setError(MOMENTI.salvatoDaRicaricare);
+                      });
+                    }}
                   />
                 </div>
               ) : null}

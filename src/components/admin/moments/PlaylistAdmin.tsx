@@ -235,6 +235,7 @@ const SOURCE_ERRORS: Record<string, string> = {
   playlist_not_owned: PLAYLIST.errorePlaylistNonTua,
   spotify_not_connected: PLAYLIST.collegaPerPlaylistEsistente,
   spotify_expired: PLAYLIST.spotifyRicollega,
+  busy: PLAYLIST.erroreOccupato,
 };
 
 /**
@@ -250,6 +251,7 @@ export function PlaylistSourceBlock({
   connected,
   disabled,
   onChanged,
+  onFailed,
 }: {
   stakeId: string;
   activityId: string;
@@ -259,9 +261,15 @@ export function PlaylistSourceBlock({
   connected: boolean;
   disabled?: boolean;
   onChanged: (result: PlaylistSourceResponse) => void;
+  /** Dopo ogni errore: il server può aver già cambiato il momento, va riletto. */
+  onFailed: () => void;
 }) {
   const linked = moment?.playlist?.source === "existing" && moment.playlist.hasPlaylist;
   const [mode, setMode] = useState<"new" | "existing">(linked ? "existing" : "new");
+  // Il momento riletto dal server decide: collegata o no.
+  useEffect(() => {
+    setMode(linked ? "existing" : "new");
+  }, [linked]);
   const [editing, setEditing] = useState(false);
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
@@ -295,6 +303,7 @@ export function PlaylistSourceBlock({
             ? MOMENTI.conflittoStato
             : getAdminActionError(failure, MOMENTI.erroreAzione)),
       );
+      onFailed();
     } finally {
       setBusy(false);
     }
@@ -325,7 +334,7 @@ export function PlaylistSourceBlock({
         <input
           id={fieldId}
           className="input"
-          type="url"
+          type="text"
           inputMode="url"
           autoComplete="off"
           spellCheck={false}
@@ -408,7 +417,13 @@ export function PlaylistSourceBlock({
               }}
             >
               <strong>{PLAYLIST.nuovaPlaylist}</strong>
-              <span>{PLAYLIST.nuovaPlaylistAiuto}</span>
+              <span>
+                {!moment || moment.status === "draft"
+                  ? PLAYLIST.nuovaPlaylistAiuto
+                  : moment.playlist?.hasPlaylist
+                    ? PLAYLIST.nuovaPlaylistCreata
+                    : PLAYLIST.nuovaPlaylistDaCreare}
+              </span>
             </button>
             <button
               type="button"
@@ -431,10 +446,21 @@ export function PlaylistSourceBlock({
               {!connected ? <p className="moments-hint">{PLAYLIST.collegaPerPlaylistEsistente}</p> : null}
               {linkField}
             </>
+          ) : moment.status !== "draft" && !moment.playlist?.hasPlaylist ? (
+            // Momento pubblicato rimasto senza playlist (creazione interrotta):
+            // si riprende la creazione.
+            <button
+              type="button"
+              className="button button--secondary button--small"
+              disabled={off || !connected}
+              onClick={switchToNew}
+            >
+              {busy ? MOMENTI.salvataggio : PLAYLIST.ritornoRiprova}
+            </button>
           ) : null}
         </>
       )}
-      {problem ? (
+      {problem && !confirmNew ? (
         <p id={errorId} className="notice notice--warning" role="alert">
           {problem}
         </p>

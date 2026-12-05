@@ -64,7 +64,10 @@ function trackKeyOf(view: PlaylistParticipantView | null) {
   const ids = new Set<string>();
   for (const song of view?.songs ?? []) ids.add(song.trackId);
   for (const entry of view?.mine ?? []) if (entry.trackId) ids.add(entry.trackId);
-  return [...ids].sort().join(",");
+  const key = [...ids].sort().join(",");
+  // Playlist che l'account ha già, brani di Spotify non ancora letti: la chiave
+  // non è mai vuota, così "covers" parte anche senza nessun brano dell'app.
+  return view?.source === "existing" && view.remoteLoaded === false ? `pending|${key}` : key;
 }
 
 /** Pagina della playlist di un momento: ragazzo e genitore (tutti i ruoli con un account). */
@@ -113,6 +116,11 @@ function PlaylistContent({
   function showView(next: SetStateAction<PlaylistParticipantView | null>) {
     viewStamp.current++;
     setView(next);
+  }
+  // Risposta di una scrittura: con una playlist che l'account ha già può non
+  // portare i brani di Spotify (lettura lenta): si tiene la tracklist di prima.
+  function showMutationView(next: PlaylistParticipantView) {
+    showView((previous) => keepRemoteTracklist(previous, next));
   }
   const [covers, setCovers] = useState<Record<string, SongCoverData | null>>({});
   const [activityTitle, setActivityTitle] = useState("");
@@ -239,6 +247,19 @@ function PlaylistContent({
   const coverAttempts = useRef(0);
   const coverRetry = useRef<number | undefined>(undefined);
   const [coverTick, setCoverTick] = useState(0);
+  // Brani di Spotify (playlist che l'account ha già) non letti: nuovi tentativi
+  // con attese crescenti, poi un errore con "Riprova".
+  const remoteAttempts = useRef(0);
+  const [remoteFailed, setRemoteFailed] = useState(false);
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  function retryRemote() {
+    window.clearTimeout(coverRetry.current);
+    remoteAttempts.current = 0;
+    setRemoteFailed(false);
+    coversLoadedFor.current = "";
+    setCoverTick((tick) => tick + 1);
+  }
   useEffect(() => {
     if (!trackKey || coversLoadedFor.current === trackKey) return;
     coversLoadedFor.current = trackKey;
@@ -254,13 +275,13 @@ function PlaylistContent({
         // Playlist che l'account ha già: "covers" porta la tracklist completa di
         // Spotify (anche i brani messi col link). Si applica solo se nessuna
         // vista più nuova è arrivata nel frattempo.
-        if (
-          withCovers.source === "existing" &&
-          withCovers.remoteLoaded &&
-          stamp === viewStamp.current
-        ) {
-          coversLoadedFor.current = trackKeyOf(withCovers);
-          setView(withCovers);
+        if (withCovers.source === "existing" && withCovers.remoteLoaded) {
+          remoteAttempts.current = 0;
+          setRemoteFailed(false);
+          if (stamp === viewStamp.current) {
+            coversLoadedFor.current = trackKeyOf(withCovers);
+            setView(withCovers);
+          }
         }
         const found: Record<string, SongCoverData | null> = {};
         let missing = false;
@@ -271,13 +292,32 @@ function PlaylistContent({
           if (entry.trackId && entry.cover) found[entry.trackId] = entry.cover;
           else if (entry.trackId) missing = true;
         setCovers((previous) => ({ ...previous, ...found }));
+        // Brani di Spotify non letti: ritenta con attese crescenti.
+        if (withCovers.source === "existing" && !withCovers.remoteLoaded) retryPending();
         // Budget di 1,5 s scaduto su qualche brano: ritenta, al massimo 3 volte.
-        if (missing) retryCovers();
+        else if (missing) retryCovers();
         else coverAttempts.current = 0;
       } catch {
-        retryCovers();
+        if (pendingRemote()) retryPending();
+        else retryCovers();
       }
     })();
+    function pendingRemote() {
+      const current = viewRef.current;
+      return current?.source === "existing" && current.remoteLoaded === false;
+    }
+    function retryPending() {
+      if (remoteAttempts.current >= 4) {
+        setRemoteFailed(true);
+        return;
+      }
+      remoteAttempts.current++;
+      window.clearTimeout(coverRetry.current);
+      coverRetry.current = window.setTimeout(() => {
+        coversLoadedFor.current = "";
+        setCoverTick((tick) => tick + 1);
+      }, 1500 * 2 ** (remoteAttempts.current - 1));
+    }
     function retryCovers() {
       if (coverAttempts.current >= 3) return;
       coverAttempts.current++;
@@ -396,7 +436,7 @@ function PlaylistContent({
     );
     if (!mounted.current) return;
     if (result.ok) {
-      showView(result.value.playlist);
+      showMutationView(result.value.playlist);
       showToast({ message: PLAYLIST.toastAnnullato, kind: "info" });
     } else showToast({ message: result.error, kind: "error" });
   }
@@ -415,7 +455,7 @@ function PlaylistContent({
     if (!outcome.ok) return { ok: false as const, error: outcome.error };
     intents.current.settle(`withdraw|${outcome.value.entry.entryId}`);
     if (!mounted.current) return { ok: true as const };
-    showView(outcome.value.playlist);
+    showMutationView(outcome.value.playlist);
     const kind = proposalOutcome(outcome.value.entry);
     // La ricerca resta aperta: si possono aggiungere più canzoni di fila.
     showToast(
@@ -448,7 +488,7 @@ function PlaylistContent({
     if (!outcome.ok) return { ok: false as const, error: outcome.error };
     intents.current.settle(`withdraw|${outcome.value.entry.entryId}`);
     if (!mounted.current) return { ok: true as const };
-    showView(outcome.value.playlist);
+    showMutationView(outcome.value.playlist);
     setSheet(null);
     showToast(
       undoToast(PLAYLIST.toastRichiesta, {
@@ -482,7 +522,7 @@ function PlaylistContent({
       showToast({ message: outcome.error, kind: "error" });
       return;
     }
-    showView(outcome.value.playlist);
+    showMutationView(outcome.value.playlist);
     setMenuSong(null);
     showToast(
       undoToast(
@@ -523,7 +563,7 @@ function PlaylistContent({
       showToast({ message: outcome.error, kind: "error" });
       return;
     }
-    showView(outcome.value.playlist);
+    showMutationView(outcome.value.playlist);
     showToast({
       message: removing
         ? PLAYLIST.toastSegnalazioneAnnullata
@@ -743,8 +783,18 @@ function PlaylistContent({
           ) : null}
         </div>
 
+        {!restricted && remotePending && remoteFailed ? (
+          <div className="pl-note pl-note--page pl-note--warn" role="alert">
+            <p>{PLAYLIST.erroreCarica}</p>
+            <button type="button" className="button button--ghost button--small" onClick={retryRemote}>
+              {PLAYLIST.ritornoRiprova}
+            </button>
+          </div>
+        ) : null}
         {restricted ? null : songs.length === 0 && remotePending ? (
-          <p className="pl-note pl-note--page" role="status">{PLAYLIST.caricoPlaylist}</p>
+          remoteFailed ? null : (
+            <p className="pl-note pl-note--page" role="status">{PLAYLIST.caricoPlaylist}</p>
+          )
         ) : songs.length === 0 ? (
           <p className="pl-note pl-note--page">{PLAYLIST.elencoVuoto}</p>
         ) : (
