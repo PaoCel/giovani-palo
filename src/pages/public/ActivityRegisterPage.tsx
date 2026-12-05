@@ -24,6 +24,7 @@ import { getChildUnitOptions } from "@/components/register/ChildForm";
 import { ChildSheet } from "@/components/register/ChildSheet";
 import { IscrizioneInviataStep } from "@/components/register/IscrizioneInviataStep";
 import { RegisterFlowHeader } from "@/components/register/RegisterFlowHeader";
+import { RegisterFlowSummary } from "@/components/register/RegisterFlowSummary";
 import {
   RegistrationEditor,
   type ParentAccountPrefill,
@@ -1579,6 +1580,15 @@ export function ActivityRegisterPage() {
     />
   );
 
+  // Da 1024 px l'attività resta in vista in una colonna a destra.
+  const summary = (
+    <RegisterFlowSummary
+      event={event}
+      eventDates={eventDates}
+      registrationsOpen={registrationsOpen}
+    />
+  );
+
   const errorNotices = (
     <>
       {error ? (
@@ -1636,7 +1646,8 @@ export function ActivityRegisterPage() {
   // genitore). Chi ha già un'iscrizione la rivede come prima.
   if (event.status === "planned" && !hasOwnRegistration && !hasEventEnded(event)) {
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         {header}
         <section className="flow-step">
           <EmptyState
@@ -1670,7 +1681,8 @@ export function ActivityRegisterPage() {
     const notYet = registrationWindow === "not-open-yet";
 
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         {header}
         <section className="flow-step">
           <EmptyState
@@ -1736,7 +1748,8 @@ export function ActivityRegisterPage() {
           : CHI_PARTECIPA.iscrivoFiglioServeGenitore;
 
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         {header}
         {errorNotices}
         <ChiPartecipaStep
@@ -1760,7 +1773,8 @@ export function ActivityRegisterPage() {
     const offerGuest = !forParent && allowGuestForThisActivity;
 
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         {header}
         {errorNotices}
         <AuthCredentialsForm
@@ -1824,7 +1838,8 @@ export function ActivityRegisterPage() {
     const ownDataStart = profileComplete ? historyState?.ownData : undefined;
 
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         {header}
         {errorNotices}
         <ProfileForm
@@ -1892,7 +1907,8 @@ export function ActivityRegisterPage() {
     const category = session.profile.genderRoleCategory;
 
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         {header}
         {errorNotices}
         <AccountNeededCard
@@ -1932,7 +1948,8 @@ export function ActivityRegisterPage() {
     const birthDate = session.profile.birthDate || "";
 
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         {header}
         {errorNotices}
         <section className="flow-step">
@@ -1966,7 +1983,8 @@ export function ActivityRegisterPage() {
     const inlineValues = inlineChild ?? getChildFormInitial(null, parentUnitId, unitIds);
 
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         {header}
         {errorNotices}
         {formConfig && !registrationsOpen ? (
@@ -2077,7 +2095,8 @@ export function ActivityRegisterPage() {
       : registration.firstName || session?.profile.firstName || "";
 
     return (
-      <div className="page page--flow">
+      <div className="page page--flow page--flow-split">
+        {summary}
         <IscrizioneInviataStep
           authorizeError={authorizeError}
           authorizing={authorizing}
@@ -2114,7 +2133,8 @@ export function ActivityRegisterPage() {
 
   // Modulo (F), con le iscrizioni da ospite e quelle già presenti.
   return (
-    <div className="page page--flow page--flow-wide">
+    <div className="page page--flow page--flow-wide page--flow-split">
+      {summary}
       {header}
       {errorNotices}
 
