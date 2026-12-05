@@ -291,6 +291,8 @@ export interface SpotifyConnection {
   candidate: { accountName: string; expiresAt: string } | null;
 }
 export interface PlaylistManageView {
+  /** Revisione del momento letta con la vista: è l'expectedRevision delle azioni. */
+  momentRevision: number;
   maxPerPerson: number | null;
   openToParticipants: boolean;
   spotifyUrl: string | null;

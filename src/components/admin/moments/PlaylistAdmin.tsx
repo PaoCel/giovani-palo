@@ -257,9 +257,12 @@ export function PlaylistManageModal({
   const intents = useRef(createIntentStore(() => crypto.randomUUID()));
   // La vista di gestione non porta la revisione del momento: si tiene l'ultima
   // nota (la ricreazione la fa salire di uno sul server).
+  // La vista di gestione (riletta dopo ogni azione) porta la revisione vera del
+  // momento; la prop del padre può essere vecchia.
   const knownRevision = useRef(moment.revision);
-  if (moment.revision > knownRevision.current)
-    knownRevision.current = moment.revision;
+  const latestRevision = Math.max(moment.revision, view?.momentRevision ?? 0);
+  if (latestRevision > knownRevision.current)
+    knownRevision.current = latestRevision;
 
   const load = useCallback(async () => {
     const mine = ++sequence.current;

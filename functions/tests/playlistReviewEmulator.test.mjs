@@ -292,3 +292,33 @@ test("11. cancellazione account: segnalazioni a pagine, contate solo se esistent
   assert.equal((await h.lib.cleanupMomentsForUser(db, h.auth, gone.uid)).changed, 0, "seconda esecuzione: nulla da contare");
   delete h.actors.gone11;
 });
+
+test("manage: momentRevision è la revision del momento e segue le modifiche", async () => {
+  const { a, m } = await setup({ maxPerPerson: null });
+  const view = async () => (await h.admin(ADMIN, a.id, { action: "manage", momentId: m.id })).manage;
+  const first = await view();
+  assert.equal(first.momentRevision, (await h.momentData(a, m)).revision);
+  assert.ok(first.momentRevision > 0);
+  await h.admin(ADMIN, a.id, { action: "hide", momentId: m.id, requestId: rid(), expectedRevision: first.momentRevision });
+  const second = await view();
+  assert.equal(second.momentRevision, (await h.momentData(a, m)).revision);
+  assert.ok(second.momentRevision > first.momentRevision, "dopo una modifica la revisione sale");
+  // la revisione letta da manage è quella che recreatePlaylist accetta
+  const out = await h.admin(ADMIN, a.id, { action: "recreatePlaylist", momentId: m.id, expectedRevision: second.momentRevision, requestId: rid() });
+  assert.ok(out.revision > second.momentRevision);
+});
+test("recreatePlaylist: stessa requestId ripetuta (esito incerto) non crea una seconda playlist", async () => {
+  const { a, m, pid } = await setup({ maxPerPerson: null });
+  const { momentRevision } = (await h.admin(ADMIN, a.id, { action: "manage", momentId: m.id })).manage;
+  const before = fake.playlists.size;
+  const callsBefore = fake.count("createPlaylist");
+  const payload = { action: "recreatePlaylist", momentId: m.id, expectedRevision: momentRevision, requestId: rid() };
+  const one = await h.admin(ADMIN, a.id, payload);
+  const next = (await h.momentData(a, m)).playlist.spotifyPlaylistId;
+  assert.notEqual(next, pid);
+  const two = await h.admin(ADMIN, a.id, payload); // identica: il client non ha visto la risposta
+  assert.deepEqual(two, one);
+  assert.equal((await h.momentData(a, m)).playlist.spotifyPlaylistId, next, "la playlist non cambia");
+  assert.equal(fake.playlists.size - before, 1, "una sola playlist nuova");
+  assert.equal(fake.count("createPlaylist") - callsBefore, 1, "una sola chiamata a Spotify");
+});

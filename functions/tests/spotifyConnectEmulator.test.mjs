@@ -209,3 +209,64 @@ test("collegamento: un momento bloccato per altro motivo resta bloccato, un erro
     db.collection = original;
   }
 });
+
+// onSpotifyConnected: parte solo con status connected ed epoch cambiato.
+const stateRef = (a, m) => a.moment(m.id).collection("playlistState").doc("sync");
+async function fireTrigger(beforeData, afterData) {
+  const snap = (data) => ({ data: () => data });
+  await connectedHandler()({ params: { stakeId: h.stakeId }, data: { before: snap(beforeData), after: snap(afterData) } });
+}
+async function waitingMoment() {
+  const ctx = await playlistWithSong();
+  await stateRef(ctx.a, ctx.m).update({ syncState: "retry", syncError: "spotify_not_connected", nextSyncAt: Timestamp.fromMillis(h.NOW.getTime() + 3600000) });
+  return { ...ctx, st: await h.stateData(ctx.a, ctx.m) };
+}
+const integ = (over = {}) => ({ status: "connected", epoch: 1, accountId: "acct-1", connectedBy: "seed", candidate: null, ...over });
+test("onSpotifyConnected: status connected ed epoch nuovo sveglia i momenti", async () => {
+  const { a, m, st } = await waitingMoment();
+  await fireTrigger(integ({ epoch: 1 }), integ({ epoch: 2 }));
+  const after = await h.stateData(a, m);
+  assert.equal(after.desiredRevision, st.desiredRevision + 1);
+  assert.equal(after.syncState, "pending");
+  assert.ok(after.nextSyncAt.toMillis() <= h.clock().getTime());
+});
+test("onSpotifyConnected: pausedUntil, candidate, token ruotato, status non connected, epoch uguale: nessun effetto", async () => {
+  const { a, m, st } = await waitingMoment();
+  const ts = Timestamp.fromMillis(h.NOW.getTime() + 600000);
+  const cases = {
+    pausedUntil: [integ(), integ({ pausedUntil: ts })],
+    candidate: [integ(), integ({ candidate: { accountId: "acct-2", accountName: "Altro", expiresAt: ts } })],
+    "token ruotato": [integ({ refreshTokenEnc: "a" }), integ({ refreshTokenEnc: "b" })],
+    "epoch uguale": [integ({ epoch: 3 }), integ({ epoch: 3 })],
+    "epoch uguale a zero": [integ({ epoch: undefined }), integ({ epoch: undefined })],
+    disconnected: [integ(), integ({ status: "disconnected", epoch: 2 })],
+    expired: [integ(), integ({ status: "expired", epoch: 2 })],
+    "senza dopo": [integ(), undefined],
+  };
+  for (const [name, [before, after]] of Object.entries(cases)) {
+    await fireTrigger(before, after);
+    assert.deepEqual(await h.stateData(a, m), st, name);
+  }
+});
+test("onSpotifyConnected: un errore interno (anche nella ricreazione della playlist) non esce dal trigger", async () => {
+  const { a, m, pid } = await playlistWithSong();
+  fake.failures.clear();
+  fake.fail("createPlaylist", new h.SpotifyError("unavailable"));
+  await fireTrigger(integ({ epoch: 1 }), integ({ epoch: 2, accountId: "acct-2" })); // playlist di un altro account: ricrea, ma Spotify fallisce
+  assert.equal((await h.momentData(a, m)).playlist.spotifyPlaylistId, pid, "nulla è cambiato");
+  fake.failures.clear();
+});
+
+test("finish: la risposta riporta il returnTo di start (connected e candidate); senza returnTo il predefinito", async () => {
+  const s1 = (await h.connect(ADMIN, { action: "start", returnTo: "/admin/events/abc" })).state;
+  const connected = await finish(s1);
+  assert.equal(connected.result, "connected");
+  assert.equal(connected.returnTo, "/admin/events/abc");
+  fake.account = { id: "acct-2", displayName: "Altro" };
+  const s2 = (await h.connect(ADMIN, { action: "start", returnTo: "/admin/events/xyz" })).state;
+  const candidate = await finish(s2);
+  assert.equal(candidate.result, "candidate");
+  assert.equal(candidate.returnTo, "/admin/events/xyz");
+  const s3 = (await h.connect(ADMIN, { action: "start" })).state;
+  assert.equal((await finish(s3)).returnTo, "/admin/spotify");
+});

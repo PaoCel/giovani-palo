@@ -241,3 +241,37 @@ test("titolo cambiato: la playlist viene rinominata", async () => {
   await h.runSync(a, m);
   assert.equal(fake.playlists.get(pid).name, "Nuovo nome");
 });
+
+// wakeMomentSync: sblocca solo i blocchi che dipendono dalla connessione.
+const wake = (a, m, accountId = "acct-1") => h.sync.wakeMomentSync(db, a.moment(m.id), accountId, h.clock);
+test("wakeMomentSync: sblocca account_changed e spotify_forbidden", async () => {
+  for (const syncError of ["account_changed", "spotify_forbidden"]) {
+    const { a, m } = await setup();
+    await setState(a, m, { syncState: "blocked", syncError, nextSyncAt: null });
+    const before = await h.stateData(a, m);
+    assert.equal(await wake(a, m), "kicked", syncError);
+    const state = await h.stateData(a, m);
+    assert.deepEqual([state.syncState, state.syncError], ["pending", null], syncError);
+    assert.equal(state.desiredRevision, (before.desiredRevision || 0) + 1);
+    assert.ok(state.nextSyncAt.toMillis() <= h.clock().getTime());
+  }
+});
+test("wakeMomentSync: playlist_missing e too_many_songs restano bloccati", async () => {
+  for (const syncError of ["playlist_missing", "too_many_songs"]) {
+    const { a, m } = await setup();
+    await setState(a, m, { syncState: "blocked", syncError, nextSyncAt: null });
+    const before = await h.stateData(a, m);
+    assert.equal(await wake(a, m), "skipped", syncError);
+    assert.deepEqual(await h.stateData(a, m), before, syncError);
+  }
+});
+test("wakeMomentSync: non crea il documento di stato se manca, e segnala la playlist di un altro account", async () => {
+  const { a, m } = await setup();
+  const stateDoc = a.moment(m.id).collection("playlistState").doc("sync");
+  await stateDoc.delete();
+  assert.equal(await wake(a, m), "skipped");
+  assert.equal((await stateDoc.get()).exists, false, "nessun documento creato");
+  await stateDoc.set({ desiredRevision: 3, syncState: "ok" });
+  assert.equal(await wake(a, m, "acct-altro"), "recreate");
+  assert.equal((await h.stateData(a, m)).desiredRevision, 3, "il ricreare non tocca lo stato");
+});

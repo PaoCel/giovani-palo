@@ -6,7 +6,7 @@ set -u
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
 PROJECT=demo-room-planner
-LOGS="${MINI_CACHE:-$HOME/.cache/gugd-qa}/qa-playlist-logs"
+LOGS="${QA_LOGS:-$HOME/qa/gugd-playlist-spotify/logs}"
 mkdir -p "$LOGS" "${TMPDIR:-/tmp}"
 
 case "$PROJECT" in demo-*) ;; *) echo "Progetto non demo: stop"; exit 1;; esac

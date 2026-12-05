@@ -185,3 +185,140 @@ test("azioni dei dirigenti: l'inverso riporta com'era", () => {
   assert.equal(inverseSongAction("backToPending", "rejected"), "reject");
   assert.equal(inverseSongAction("backToPending", "approved"), "approve");
 });
+
+test("intenzioni: stessa chiave stessa id fino alla scadenza, poi id nuova", () => {
+  let n = 0;
+  let t = 1000;
+  const store = createIntentStore(() => `id-${++n}`, { now: () => t, ttlMs: 500 });
+  assert.equal(store.idFor("k"), "id-1");
+  t = 1499;
+  assert.equal(store.idFor("k"), "id-1", "un attimo prima della scadenza");
+  t = 1500;
+  assert.equal(store.idFor("k"), "id-2", "alla scadenza si riparte");
+  t = 1999;
+  assert.equal(store.idFor("k"), "id-2", "la scadenza conta dalla creazione dell'id nuovo");
+  t = 2000;
+  assert.equal(store.idFor("k"), "id-3");
+  // il TTL predefinito è di 10 minuti
+  const def = createIntentStore(() => "x", { now: () => t });
+  const first = createIntentStore(() => `d-${++n}`, { now: () => t });
+  const id = first.idFor("k");
+  t += 10 * 60 * 1000 - 1;
+  assert.equal(first.idFor("k"), id);
+  t += 1;
+  assert.notEqual(first.idFor("k"), id);
+  assert.equal(def.idFor("k"), "x");
+});
+
+test("intenzioni: settle, settleWhere e settleById chiudono solo le chiavi giuste", () => {
+  let n = 0;
+  const fresh = () => {
+    n = 0;
+    const store = createIntentStore(() => `id-${++n}`, { now: () => 0, ttlMs: 1e9 });
+    for (const key of ["propose|A|t1", "propose|A|t2", "propose|B|t1", "withdraw|A|t1"]) store.idFor(key);
+    return store; // id-1..id-4 nell'ordine sopra
+  };
+  const same = (store, expected) =>
+    assert.deepEqual(
+      ["propose|A|t1", "propose|A|t2", "propose|B|t1", "withdraw|A|t1"].map((k) => store.idFor(k)),
+      expected,
+    );
+
+  let store = fresh();
+  store.settle("propose|A|t2");
+  store.settle("chiave-inesistente");
+  same(store, ["id-1", "id-5", "id-3", "id-4"]);
+
+  store = fresh();
+  store.settleWhere((key) => key.startsWith("propose|A|"));
+  same(store, ["id-5", "id-6", "id-3", "id-4"]);
+
+  store = fresh();
+  store.settleWhere(() => false);
+  same(store, ["id-1", "id-2", "id-3", "id-4"]);
+
+  store = fresh();
+  store.settleById("id-3");
+  store.settleById("id-inesistente");
+  same(store, ["id-1", "id-2", "id-5", "id-4"]);
+
+  store = fresh();
+  store.clear();
+  same(store, ["id-5", "id-6", "id-7", "id-8"]);
+});
+
+test("indirizzi ostili: Spotify, copertine e ritorno admin", () => {
+  for (const bad of [
+    "https://accounts.spotify.com.evil.io/authorize",
+    "https://evilaccounts.spotify.com/authorize",
+    "https://accounts-spotify.com/authorize",
+    "https://accounts.spotify.com@evil.io/authorize",
+    "https://accounts.spotify.com:pw@evil.io/authorize",
+    "https://evil.io\\@accounts.spotify.com/authorize",
+    "http://accounts.spotify.com/authorize",
+    "//accounts.spotify.com/authorize",
+    "/authorize",
+    "javascript:alert(1)",
+    "data:text/html,x",
+    "",
+    "non un url",
+  ])
+    assert.equal(isSpotifyAuthorizeUrl(bad), false, bad);
+  assert.equal(isSpotifyAuthorizeUrl("https://evil.io/authorize", true), false);
+  assert.equal(isSpotifyAuthorizeUrl("http://127.0.0.1.evil.io/authorize", true), false);
+  assert.equal(isSpotifyAuthorizeUrl("http://127.0.0.1@evil.io/authorize", true), false);
+
+  for (const bad of [
+    "https://i.scdn.co.evil.io/image/x",
+    "https://evil.io/i.scdn.co/image/x",
+    "https://i.scdn.co@evil.io/image/x",
+    "https://xi.scdn.co/image/x",
+    "https://i.scdn.co.evil.io@i.scdn.co.evil.io/x",
+    "//i.scdn.co/image/x",
+    "data:image/svg+xml,<svg/>",
+    "javascript:alert(1)",
+    "ftp://i.scdn.co/x",
+    "https://image-cdn-fa.spotifycdn.com.evil.io/x",
+    "https://image-cdn-.evil.io/x",
+    "non un url",
+    "",
+    undefined,
+  ])
+    assert.equal(safeCoverUrl(bad), null, String(bad));
+  assert.equal(safeCoverUrl("http://127.0.0.1.evil.io/x", true), null);
+  assert.equal(safeCoverUrl("http://127.0.0.1@evil.io/x", true), null);
+  assert.equal(safeCoverUrl("https://image-cdn-fa.spotifycdn.com/image/x"), "https://image-cdn-fa.spotifycdn.com/image/x");
+
+  for (const bad of [
+    "//evil.io/admin",
+    "///evil.io",
+    "/\\evil.io",
+    "/admin\\evil",
+    "\\admin",
+    "/admin/..",
+    "/admin/../x",
+    "/admin/%2e%2e/x",
+    "/admin/./x",
+    "/admin//x",
+    "/admin/",
+    "/admin/x/",
+    "/admin@evil.io",
+    "/admin:pw@evil.io",
+    "//user:pw@evil.io/admin",
+    "https://user:pw@evil.io/admin",
+    "javascript:alert(1)",
+    "/adminx",
+    "/admin?tab=other",
+    "/admin#frag",
+    "/admin/a b",
+    "/admin/a\nb",
+    "",
+    null,
+    undefined,
+    {},
+    ["/admin"],
+  ])
+    assert.equal(safeAdminReturn(bad), null, JSON.stringify(bad));
+  assert.equal(safeAdminReturn("/admin/" + "a".repeat(101)), null, "segmento troppo lungo");
+  assert.equal(safeAdminReturn("/admin/a/b/c/d/e"), null, "troppi segmenti");
+});

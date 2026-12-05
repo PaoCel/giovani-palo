@@ -21,7 +21,7 @@ di `mini`: da un worktree ogni `mini` risincronizza il mirror e cancella i
 e le callable restano appese). Per questo ogni comando dello script usa
 `mini --no-sync`, e `mini` sullo stesso worktree (test, build) non tocca il
 collaudo. Un solo job sul mini (`mini kill <id>` ferma tutto). I log stanno sul mini in
-`$MINI_CACHE/qa-playlist-logs` (`emulators.log`, `fake-spotify.log`, `seed.log`,
+`~/qa/gugd-playlist-spotify/logs` (`emulators.log`, `fake-spotify.log`, `seed.log`,
 `vite.log`). La prima volta fa `npm ci` (minuti).
 
 ## Indirizzi sull'Air (dopo il tunnel)

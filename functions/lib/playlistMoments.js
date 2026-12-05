@@ -314,6 +314,8 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
       createdAt: iso(e.createdAt),
     }));
   const view = {
+    // Admin actions that need `expectedRevision` (recreatePlaylist) read it here.
+    momentRevision: moment.revision || 0,
     maxPerPerson: maxOf(moment),
     openToParticipants: pl.openToParticipants === true,
     spotifyUrl: pl.spotifyUrl || null,
