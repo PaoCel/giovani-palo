@@ -7,13 +7,20 @@ vero, nessuna rete verso Spotify.
 ## Avvio (dall'Air, radice del repo o del worktree)
 
 ```
-tools/qa-playlist/run-on-mini.sh          # sync, emulatori, finto Spotify, seed, vite, tunnel
+tools/qa-playlist/run-on-mini.sh          # copia in ~/qa, emulatori, finto Spotify, seed, vite, tunnel
+tools/qa-playlist/run-on-mini.sh sync     # ricopia il codice (vite e functions ricaricano da soli)
 tools/qa-playlist/run-on-mini.sh seed     # rifà solo i dati (attività "Gran galà" da zero)
 tools/qa-playlist/run-on-mini.sh stop     # ferma il job (mini kill) e chiude i tunnel
 tools/qa-playlist/run-on-mini.sh status
+tools/qa-playlist/run-on-mini.sh clean    # cancella la copia ~/qa/gugd-playlist-spotify sul mini
 ```
 
-Un solo job sul mini (`mini kill <id>` ferma tutto). I log stanno sul mini in
+Gira in una copia separata (`~/qa/gugd-playlist-spotify/app`), non nel mirror
+di `mini`: da un worktree ogni `mini` risincronizza il mirror e cancella i
+`node_modules` sotto emulatori e vite accesi (le functions smettono di caricarsi
+e le callable restano appese). Per questo ogni comando dello script usa
+`mini --no-sync`, e `mini` sullo stesso worktree (test, build) non tocca il
+collaudo. Un solo job sul mini (`mini kill <id>` ferma tutto). I log stanno sul mini in
 `$MINI_CACHE/qa-playlist-logs` (`emulators.log`, `fake-spotify.log`, `seed.log`,
 `vite.log`). La prima volta fa `npm ci` (minuti).
 
