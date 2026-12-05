@@ -16,8 +16,8 @@ blocked_by: []
 branch: task/gugd-playlist-spotify
 worktree: /Users/paolocelestini/Developer/giovani-palo/.claude/worktrees/gugd-playlist-spotify
 session: f1234309-9864-4298-b6ad-5db07637877a
-stopped_at: "Server, client e collaudo nel browser con emulatori e finto Spotify fatti (ragazzo 16, sotto 14, genitore, dirigente, collegamento OAuth, guasti); review Grok in corso"
-next: "Rilievi della review ⇒ merge in main ⇒ conferma di Paolo per SPOTIFY_TOKEN_KEY e deploy (rules+indici → functions → hosting) ⇒ Collega Spotify con Claudio e prova su Spotify vero"
+stopped_at: "Review indipendente (PASS WITH CONCERNS) sistemata, 279 test emulatori e collaudo browser verdi; branch unito in main (33c05cb), niente deploy"
+next: "Conferma di Paolo: secret SPOTIFY_TOKEN_KEY, redirect URI https://gugditalia.it/admin/spotify nella dashboard Spotify, deploy rules+indici → functions → hosting (sw v52); poi Collega Spotify con Claudio"
 verified: "collaudo browser 390 px con emulatori e finto Spotify, 2026-12-05; non ancora con Spotify vero né Safari iOS"
 links: ["docs/PLAYLIST_SPOTIFY.md", "docs/PROGRAMMA_A_MOMENTI.md"]
 done_at:
@@ -36,8 +36,6 @@ Paolo, 5 dicembre: i ragazzi propongono canzoni per il gran galà cercandole su 
 
 ## Da fare
 
-- sistemare i rilievi veri della review indipendente;
-- merge del branch in `main`;
 - conferma di Paolo: creare il secret `SPOTIFY_TOKEN_KEY` (32 byte casuali);
 - deploy con conferma: rules e indici (override collection group su `playlistState.nextSyncAt` e `songReports.uid`) → functions (`playlistAdmin`, `playlistParticipant`, `spotifyConnect`, `onPlaylistMomentChanged`, `playlistSyncSweep`, `momentsAdmin`, `momentsParticipant` e le cleanup) → hosting con bump del service worker;
 - "Collega Spotify" con Claudio, playlist di prova, poi quella del galà;
@@ -55,5 +53,7 @@ Paolo, 5 dicembre: i ragazzi propongono canzoni per il gran galà cercandole su 
 - OAuth: scollega, ricollega lo stesso account (nessuna playlist doppia), account diverso con conferma e playlist ricreata subito sul nuovo account;
 - guasti: 429 QUOTA_EXCEEDED in ricerca (messaggio, testo che resta, "Scrivila tu", pausa di un'ora con copertine a segnaposto), 503 sull'aggiunta (proposta accettata subito, ritentata dal worker);
 - test: 270/270 emulatori (`npm run test:moments`), test client, accenti 55/55 sull'Air.
+
+Dopo la review (2026-12-05): trigger `onSpotifyConnected` provato nell'emulatore (cambio account, playlist ricreata con 12 brani dopo la risposta), momento nascosto con card e "Le tue proposte" per chi ha proposto; 279/279 emulatori, 2006 test client (0 falliti), build ok.
 
 Non ancora provato: Spotify vero, Safari iOS, il ritentativo dopo backoff (nell'emulatore lo sweep pianificato non gira; coperto dai test).
