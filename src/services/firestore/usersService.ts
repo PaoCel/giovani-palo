@@ -361,6 +361,9 @@ export const usersService = {
       unitId?: string;
       birthDate?: string;
       genderRoleCategory?: GenderRoleCategory | "";
+      // Il comune scritto nel modulo (Paolo, 2026-12-05): finisce nel
+      // profilo, così la prossima attività lo propone già compilato.
+      city?: string;
     },
   ) {
     const reference = doc(db, "users", uid);
@@ -389,7 +392,10 @@ export const usersService = {
         typeof input.phone === "string" && input.phone.trim()
           ? input.phone.trim()
           : currentProfile.phone,
-      city: currentProfile.city,
+      city:
+        typeof input.city === "string" && input.city.trim()
+          ? input.city.trim()
+          : currentProfile.city,
       birthDate: input.birthDate ?? "",
       genderRoleCategory: input.genderRoleCategory ?? "",
       unitId: input.unitId ?? resolvedUnit?.id ?? currentProfile.unitId ?? "",

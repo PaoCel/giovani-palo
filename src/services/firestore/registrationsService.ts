@@ -696,6 +696,7 @@ export const registrationsService = {
           genderRoleCategory,
           unitName: resolvedUnit?.name ?? unitName,
           unitId: resolvedUnit?.id,
+          city: typeof input.answers.city === "string" ? input.answers.city : undefined,
         });
       } catch (profileSyncError) {
         console.warn("Profilo non riallineato dopo il salvataggio dell'iscrizione.", profileSyncError);
