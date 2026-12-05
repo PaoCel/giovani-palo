@@ -17,8 +17,9 @@ Sostituisce, per il tipo `playlist`, la riga di
 | Dopo il galà | un tasto mostra ai ragazzi "Apri in Spotify" | Paolo |
 | Canzoni a testa | default 5, modificabile dall'admin per momento, "Nessun limite" possibile | Paolo |
 | Account | Premium di Claudio (dirigente): proprietario dell'app Spotify e delle playlist. Client ID `2640d69c80e645efae20e3d9f0cba856`, secret `SPOTIFY_CLIENT_SECRET` v1 | Paolo |
-| Sotto i 14 anni | chi usa l'app con meno di 14 anni non cerca su Spotify: scrive titolo e artista, un dirigente trova il brano. Un genitore adulto cerca per il figlio | raccomandazione, Paolo non ha obiettato |
-| Contenuti non `explicit` ma volgari | rischio accettato con "Segnala" e blocco della riproposta | raccomandazione, Paolo non ha obiettato |
+| Sotto i 14 anni | chi usa l'app con meno di 14 anni non cerca su Spotify: scrive titolo e cantante, un dirigente trova il brano, con l'avviso "Spotify permette la ricerca da 14 anni in su: scrivi titolo e cantante, la cerca un dirigente." Un genitore adulto cerca per il figlio | Paolo, 2026-12-05 |
+| Contenuti non `explicit` ma volgari | rischio accettato con "Segnala" dei ragazzi | Paolo, 2026-12-05 |
+| Canzone rimossa o non approvata riproposta | torna **in attesa** (non in playlist): la rivede un dirigente | Paolo, 2026-12-05 |
 | Configurabile | tipo di momento creato e gestito dall'admin nell'editor "Programma" | Paolo |
 
 ## Vincoli Spotify (verificati il 2026-12-05)
@@ -138,8 +139,9 @@ Adattamenti al codice esistente, in scope:
 - `proposeSong({momentId, registrationId, trackId, requestId})`: rilegge
   l'appartenenza dell'iscrizione come oggi (non si fida di `ownerUids`
   copiato), controlla apertura e tetto nella stessa transazione che crea
-  l'entry e incrementa `supporters`. Canzone `removed` o `rejected` ⇒ "Questa
-  canzone è stata tolta da un dirigente", nessuna entry. `explicit` ⇒
+  l'entry e incrementa `supporters`. Canzone `removed` o `rejected` ⇒ entry creata e
+  `decision: pending` (`decisionPrevious` conserva quella di prima), toast
+  "In attesa: la approva un dirigente"; se è già `pending` vale come +1. `explicit` ⇒
   `decision: pending` se nuova. Stessa `requestId` ⇒ stessa risposta, nessun
   secondo +1.
 - `requestSong({momentId, registrationId, title, artist, requestId})`: per chi
@@ -183,8 +185,9 @@ Ragazzo e genitore (card del momento in `ActivityProgram`):
 3. **Ricerca** (dai 14 anni, o genitore): risultati con copertina, titolo,
    artisti, pill "E", "Aggiungi", "Già in playlist" → "+1", link "Apri in
    Spotify" su ogni riga. Contatore "2 delle tue 5 canzoni".
-4. **Sotto i 14 anni**: "Scrivi titolo e artista: la cerca un dirigente",
-   due campi, "Invia".
+4. **Sotto i 14 anni**: avviso "Spotify permette la ricerca da 14 anni in
+   su: scrivi titolo e cantante, la cerca un dirigente.", campi "Titolo" e
+   "Cantante", "Invia".
 5. **Toast** 8 secondi: "Aggiunta alla playlist" / "In attesa: la approva un
    dirigente" / "Richiesta inviata", con "Annulla" legato a quella proposta.
 6. **Elenco**: canzoni in playlist con "+N" (N conta tutti i sostenitori,
@@ -225,7 +228,8 @@ Canzone (decisione dei dirigenti, separata dai sostegni):
 | `removed` | "Tolta da un dirigente", "Ritira" | sparisce | "Ripristina" | torna a `decisionPrevious` con i sostenitori di prima |
 
 La decisione resta anche a zero sostenitori: riproporre una canzone rifiutata
-o rimossa non la rimette in playlist.
+o rimossa la rimette **in attesa**, mai direttamente in playlist; il dirigente
+vede "Riproposta" con la decisione di prima.
 
 Proposta: `active` ↔ `withdrawn`. "Annulla" e "Togli" riportano lo stato di
 prima se la `revision` non è cambiata. Il tetto conta le proposte `active`
@@ -265,7 +269,7 @@ implementati oggi (bozza, pubblicato, nascosto), più: proposte chiuse
 | Dirigente approva o rimuove per sbaglio | toast "Annulla", poi "Riporta in attesa" / "Ripristina" |
 | Collega l'account sbagliato | conferma "Sostituisci" / "Annulla" prima di cambiare |
 | Scollega per sbaglio | conferma; ricollegando lo stesso account non si perde niente |
-| Canzone volgare non `explicit` | "Segnala"; il dirigente la rimuove e non si può riproporre |
+| Canzone volgare non `explicit` | "Segnala"; il dirigente la rimuove; chi la ripropone la manda in attesa |
 
 ## Privacy e ciclo di vita
 
