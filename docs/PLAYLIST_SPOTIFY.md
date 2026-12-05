@@ -533,3 +533,26 @@ invariato (le più gettonate in alto).
   `alreadyInPlaylist`.
 - Pagina privacy: "in una playlist dell'account Spotify del palo" (non più
   "privata").
+
+### Note di implementazione (2026-12-05)
+
+- Risposta di `useExistingPlaylist` e `useNewPlaylist`: `{revision, spotifyUrl,
+  source, existingName, openToParticipants}`. Errori: link non valido
+  `invalid-argument` reason `invalid_link`; Spotify non collegato
+  `failed-precondition` reason `spotify_not_connected`/`spotify_expired`;
+  `useNewPlaylist` su una playlist già del sito `failed-precondition` reason
+  `not_existing`. `useExistingPlaylist` gira sotto la lease della sync come la
+  creazione: con un worker in corso risponde `aborted` reason `busy`.
+- `useNewPlaylist` da pubblicato: prima cambia i campi (revisione + 1), poi
+  `ensureSpotifyPlaylist`; se Spotify non risponde il momento resta senza
+  playlist e lo stesso `requestId` completa la creazione.
+- Cambio di account con playlist esistente: `onSpotifyConnected` **non** crea
+  una playlist nuova (la sync resta `blocked` `account_changed`); decide
+  l'admin. Anche la pubblicazione non la sostituisce mai.
+- Vista ragazzi: `source`, `remoteLoaded` (false nel `context`, che non chiama
+  Spotify) e `fromLink` sulle righe; la tracklist completa arriva da `covers` e
+  dalle risposte delle azioni. "Gestisci": `source`, `existingName`,
+  `remoteLoaded`, `fromLink`; i brani solo-link hanno `decision: "auto"`,
+  `supporters: 0`, `revision: 0`.
+- `capExempt` vale anche con `source: "created"` quando la canzone è già in
+  playlist dal sito (+1 fuori tetto).

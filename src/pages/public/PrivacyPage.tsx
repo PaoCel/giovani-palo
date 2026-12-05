@@ -243,7 +243,7 @@ export function PrivacyPage() {
           <p>
             <strong>Spotify (Spotify AB, Svezia)</strong>: nelle attività con una playlist, la
             ricerca dei brani passa dal nostro server, che invia a Spotify solo il testo cercato.
-            I brani scelti finiscono in una playlist privata dell&apos;account Spotify del palo,
+            I brani scelti finiscono in una playlist dell&apos;account Spotify del palo,
             senza il nome di chi li ha proposti. Le copertine si caricano direttamente da
             Spotify, che riceve quindi l&apos;indirizzo IP del dispositivo, come per ogni immagine
             esterna. Spotify tratta questi dati come titolare autonomo, secondo la propria
