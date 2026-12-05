@@ -108,6 +108,9 @@ export function AuthCredentialsForm({
   const tabIds = { login: `${authIds}-tab-login`, signup: `${authIds}-tab-signup` };
   const keyboardOpen = useKeyboardOpen();
   const [mode, setMode] = useState<AuthMode>(compactLogin || ACCOUNT_CREATION_CLOSED ? "login" : initialMode);
+  // Demo: niente frasi su Google dove Google non c'è (registrazione chiusa,
+  // oppure riaperta per un collaudo ma solo con email).
+  const demoLead = ACCOUNT_CREATION_CLOSED || (GOOGLE_SIGN_IN_HIDDEN && mode === "login");
   const messageRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const [email, setEmail] = useState("");
@@ -317,14 +320,14 @@ export function AuthCredentialsForm({
         {tabList}
         {anonymousNote ? <p className="lead">{anonymousNote}</p> : null}
         <form aria-labelledby={ACCOUNT_CREATION_CLOSED ? undefined : tabIds[mode]} className="pane" id={panelId} noValidate onSubmit={handleEmailAuth}>
-          <p className="lead">{ACCOUNT_CREATION_CLOSED ? ACCEDI.demoAccountProva : leads[mode]}</p>
-          {ACCOUNT_CREATION_CLOSED ? null : (
+          <p className="lead">{demoLead ? ACCEDI.demoAccountProva : leads[mode]}</p>
+          {ACCOUNT_CREATION_CLOSED || GOOGLE_SIGN_IN_HIDDEN ? null : (
             <button className="btn btn-ghost btn-block google" disabled={busy} onClick={() => void handleGoogleAuth()} type="button">
               <GoogleMark />
               <span>{ACCEDI.google}</span>
             </button>
           )}
-          {ACCOUNT_CREATION_CLOSED ? null : (
+          {ACCOUNT_CREATION_CLOSED || GOOGLE_SIGN_IN_HIDDEN ? null : (
             <p className="or">
               <span>{ACCEDI.oppureConEmail}</span>
             </p>
@@ -403,7 +406,7 @@ export function AuthCredentialsForm({
           {titles[mode]}
         </Title>
         {/* Sulla demo il sottotitolo non promette Google né account nuovi. */}
-        <p className="auth-screen__lead">{ACCOUNT_CREATION_CLOSED ? ACCEDI.demoAccountProva : leads[mode]}</p>
+        <p className="auth-screen__lead">{demoLead ? ACCEDI.demoAccountProva : leads[mode]}</p>
       </div>
 
       {!compactLogin && !ACCOUNT_CREATION_CLOSED ? <div aria-label={ACCEDI.schede} className="auth-tabs" role="tablist">

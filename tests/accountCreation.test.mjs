@@ -28,6 +28,11 @@ test("il modulo di accesso nasconde schede e Google quando è chiusa", () => {
   assert.match(source, /\{ACCOUNT_CREATION_CLOSED \|\| GOOGLE_SIGN_IN_HIDDEN \? null : <button\s+className="auth-google-button"/);
   assert.match(source, /compactLogin \|\| ACCOUNT_CREATION_CLOSED \? "login" : initialMode/);
   // Niente frasi che rimandano a Google o a "Crea un account".
-  assert.match(source, /ACCOUNT_CREATION_CLOSED \? ACCEDI\.demoAccountProva : leads\[mode\]/);
+  assert.match(source, /const demoLead = ACCOUNT_CREATION_CLOSED \|\| \(GOOGLE_SIGN_IN_HIDDEN && mode === "login"\);/);
+  assert.equal((source.match(/demoLead \? ACCEDI\.demoAccountProva : leads\[mode\]/g) || []).length, 2);
+  // Tutti e due i bottoni Google (scheda del sito e schermata) e il separatore.
+  assert.match(source, /\{ACCOUNT_CREATION_CLOSED \|\| GOOGLE_SIGN_IN_HIDDEN \? null : \(\s+<button className="btn btn-ghost btn-block google"/);
+  assert.match(source, /\{ACCOUNT_CREATION_CLOSED \|\| GOOGLE_SIGN_IN_HIDDEN \? null : \(\s+<p className="or">/);
+  assert.equal((source.match(/void handleGoogleAuth\(\)/g) || []).length, 2);
   assert.match(source, /!compactLogin && !ACCOUNT_CREATION_CLOSED \? <p className="auth-foot__note">/);
 });
