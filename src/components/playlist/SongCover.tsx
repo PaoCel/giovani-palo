@@ -8,17 +8,20 @@ import { PlaylistIcon } from "./PlaylistIcons";
  * Copertina come la dà Spotify: quadrata, angoli 4 px, mai ritagliata né coperta
  * da testo o marchi. Dimensione fissa e caricamento pigro (niente salti di
  * layout). Senza copertina (richiesta scritta a mano o Spotify irraggiungibile)
- * un segnaposto nostro, con la nota musicale.
+ * un segnaposto nostro, con la nota musicale. Mentre la copertina sta ancora
+ * arrivando (`pending`) un riquadro pulsante, così non sembra mancante.
  */
 export function SongCover({
   cover,
   size,
   eager = false,
+  pending = false,
   className = "",
 }: {
   cover: SongCoverData | null;
   size: number;
   eager?: boolean;
+  pending?: boolean;
   className?: string;
 }) {
   const small = safeCoverUrl(cover?.small, useLocalEmulators);
@@ -28,6 +31,14 @@ export function SongCover({
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [url]);
   const style = { width: size, height: size };
+  if (!url && pending)
+    return (
+      <span
+        className={`pl-cover pl-skel ${className}`.trim()}
+        style={style}
+        aria-hidden="true"
+      />
+    );
   if (!url || failed)
     return (
       <span

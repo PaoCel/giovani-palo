@@ -180,6 +180,8 @@ function mapEvent(
         ? data.recordsCloseAt
         : null,
     recordsGuestEnabled: data.recordsGuestEnabled === true,
+    publishedMoments:
+      typeof data.publishedMoments === "number" ? data.publishedMoments : 0,
     surveyGuestEnabled: data.surveyGuestEnabled === true,
     requiresParentalConsent: data.requiresParentalConsent === true,
     requiresPhotoRelease: data.requiresPhotoRelease === true,
@@ -643,7 +645,11 @@ export const eventsService = {
     const previous = snapshot.activity.updatedAt;
     const updatedAt = nextEventRevision(typeof previous === "string" ? previous : undefined);
     const batch = writeBatch(db);
-    batch.set(reference, { ...snapshot.activity, updatedAt });
+    // Il contatore dei momenti pubblicati non torna con lo snapshot: Elimina ha
+    // già cancellato i momenti (lo riscrive solo momentsAdmin).
+    const activity = { ...snapshot.activity };
+    delete activity.publishedMoments;
+    batch.set(reference, { ...activity, updatedAt });
     if (snapshot.form) batch.set(doc(reference, "config", "form"), snapshot.form);
     for (const field of snapshot.fields) batch.set(doc(reference, "formFields", field.id), field.data);
     await batch.commit();

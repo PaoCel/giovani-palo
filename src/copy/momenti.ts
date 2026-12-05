@@ -2,6 +2,7 @@ import { PAROLE } from "./parole.ts";
 export const MOMENTI = {
   programma: "Programma",
   ilProgramma: "Appuntamenti e iscrizioni",
+  caricoProgramma: "Carico il programma...",
   programmaGenerale: "Programma generale",
   nuovo: "Aggiungi momento",
   titoloNuovo: "Nuovo momento",

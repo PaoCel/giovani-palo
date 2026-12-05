@@ -276,6 +276,63 @@
   text-align: center;
 }
 
+/* Skeleton: stessa forma della pagina, finché la tracklist non arriva. */
+.pl-skel {
+  display: block;
+  border-radius: 4px;
+  background: rgba(127, 127, 127, 0.22);
+}
+.pl-mosaic.pl-skel {
+  box-shadow: none;
+}
+.pl-skel-title {
+  display: grid;
+  gap: 10px;
+  padding: 4px 0;
+}
+.pl-skel-title .pl-skel:first-child {
+  width: 62%;
+  height: 30px;
+}
+.pl-skel-title .pl-skel:last-child {
+  width: 40%;
+  height: 14px;
+}
+.pl-skel-add {
+  height: 56px;
+  border-radius: 999px;
+}
+.pl-skel-cover {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+}
+.pl-track--skel .pl-track__text {
+  display: grid;
+  gap: 8px;
+}
+.pl-skel-line {
+  width: 70%;
+  height: 14px;
+}
+.pl-skel-line--short {
+  width: 40%;
+  height: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pl-skel {
+    animation: pl-pulse 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes pl-pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.45;
+  }
+}
+
 /* Tracklist */
 .pl-tracks {
   list-style: none;

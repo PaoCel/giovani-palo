@@ -384,7 +384,16 @@ export function ActivityDetailPage() {
               </Suspense>
             ) : null}
 
-            <ActivityProgram stakeId={data.stakeId} activityId={event.id} />
+            <ActivityProgram
+              stakeId={data.stakeId}
+              activityId={event.id}
+              // Qui arrivano solo admin, genitori e non iscritti (gli iscritti
+              // vanno su /me): solo l'admin vede di sicuro il programma, gli
+              // altri potrebbero non vederlo e lo skeleton sparirebbe.
+              expectMoments={
+                Boolean(session?.isAdmin) && (event.publishedMoments ?? 0) > 0
+              }
+            />
 
             {event.program ? (
               <Card title={MOMENTI.programmaGenerale}>

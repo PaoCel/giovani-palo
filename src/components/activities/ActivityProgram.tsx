@@ -32,23 +32,56 @@ const day = (value: string) =>
 export function ActivityProgram({
   stakeId,
   activityId,
+  expectMoments = false,
 }: {
   stakeId: string;
   activityId: string;
+  // L'attività ha momenti pubblicati (event.publishedMoments): mentre il
+  // programma carica si mostra lo skeleton invece di niente.
+  expectMoments?: boolean;
 }) {
   const { session } = useAuth();
   if (!session || session.isAnonymous) return null;
   const context = `${session.firebaseUser.uid}|${session.profile.role}|${stakeId}|${activityId}`;
   return (
-    <ProgramContent key={context} stakeId={stakeId} activityId={activityId} />
+    <ProgramContent
+      key={context}
+      stakeId={stakeId}
+      activityId={activityId}
+      expectMoments={expectMoments}
+    />
+  );
+}
+function ProgramSkeleton() {
+  return (
+    <section
+      className="surface-panel moments-panel"
+      aria-label={MOMENTI.ilProgramma}
+    >
+      <div className="moments-header">
+        <h2>{MOMENTI.ilProgramma}</h2>
+        <ProgramAgendaMark />
+      </div>
+      <span className="sr-only" role="status">
+        {MOMENTI.caricoProgramma}
+      </span>
+      <div className="moment-card moments-skeleton" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+        <span />
+      </div>
+    </section>
   );
 }
 function ProgramContent({
   stakeId,
   activityId,
+  expectMoments,
 }: {
   stakeId: string;
   activityId: string;
+  expectMoments: boolean;
 }) {
   const [data, setData] = useState<MomentsContext | null>(null);
   const [personId, setPersonId] = useState("");
@@ -179,7 +212,8 @@ function ProgramContent({
       if (pending.current === request) pending.current = null;
     });
   }
-  if ((!data && !error) || (data?.moments.length === 0 && !error)) return null;
+  if (!data && !error) return expectMoments ? <ProgramSkeleton /> : null;
+  if (data?.moments.length === 0 && !error) return null;
   const person = data?.people.find((item) => item.registrationId === personId);
   let previousDay = "";
   return (

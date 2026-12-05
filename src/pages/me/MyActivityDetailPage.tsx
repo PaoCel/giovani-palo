@@ -714,7 +714,11 @@ export function MyActivityDetailPage() {
 
           {data ? (
             <>
-              <ActivityProgram stakeId={stakeId} activityId={data.event.id} />
+              <ActivityProgram
+                stakeId={stakeId}
+                activityId={data.event.id}
+                expectMoments={(data.event.publishedMoments ?? 0) > 0}
+              />
               <ActivityMediaCard stakeId={stakeId} event={data.event} />
             </>
           ) : null}

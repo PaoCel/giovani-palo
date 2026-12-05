@@ -7,7 +7,6 @@ import {
   type SetStateAction,
 } from "react";
 import { Link, useParams } from "react-router-dom";
-import { AppLoader } from "@/components/AppLoader";
 import { PlaylistIcon } from "@/components/playlist/PlaylistIcons";
 import { PlaylistSearchSheet } from "@/components/playlist/PlaylistSearchSheet";
 import {
@@ -71,6 +70,24 @@ function trackKeyOf(view: PlaylistParticipantView | null) {
 }
 
 /** Pagina della playlist di un momento: ragazzo e genitore (tutti i ruoli con un account). */
+// Righe finte mentre arriva la tracklist (prima lettura o brani di Spotify).
+function TrackSkeletons({ count }: { count: number }) {
+  return (
+    <ol className="pl-tracks" aria-hidden="true">
+      {Array.from({ length: count }, (_, index) => (
+        <li className="pl-track pl-track--skel" key={index}>
+          <span className="pl-track__n" />
+          <span className="pl-skel pl-skel-cover" />
+          <span className="pl-track__text">
+            <span className="pl-skel pl-skel-line" />
+            <span className="pl-skel pl-skel-line pl-skel-line--short" />
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 export function PlaylistPage() {
   const { eventId = "", momentId = "" } = useParams<{
     eventId: string;
@@ -247,6 +264,12 @@ function PlaylistContent({
   const coverAttempts = useRef(0);
   const coverRetry = useRef<number | undefined>(undefined);
   const [coverTick, setCoverTick] = useState(0);
+  // Una lettura di "covers" è in corso o in coda: le copertine non ancora
+  // arrivate pulsano invece di sembrare mancanti.
+  const [coversBusy, setCoversBusy] = useState(true);
+  // Solo l'ultima lettura partita può dire "finito": una vecchia che chiude
+  // dopo non spegne l'attesa di quella nuova.
+  const coversRequest = useRef(0);
   // Brani di Spotify (playlist che l'account ha già) non letti: nuovi tentativi
   // con attese crescenti, poi un errore con "Riprova".
   const remoteAttempts = useRef(0);
@@ -264,7 +287,12 @@ function PlaylistContent({
     if (!trackKey || coversLoadedFor.current === trackKey) return;
     coversLoadedFor.current = trackKey;
     const stamp = viewStamp.current;
+    const request = ++coversRequest.current;
+    const settle = () => {
+      if (request === coversRequest.current) setCoversBusy(false);
+    };
     void (async () => {
+      setCoversBusy(true);
       try {
         const withCovers = await playlistService.covers(
           stakeId,
@@ -296,7 +324,10 @@ function PlaylistContent({
         if (withCovers.source === "existing" && !withCovers.remoteLoaded) retryPending();
         // Budget di 1,5 s scaduto su qualche brano: ritenta, al massimo 3 volte.
         else if (missing) retryCovers();
-        else coverAttempts.current = 0;
+        else {
+          coverAttempts.current = 0;
+          settle();
+        }
       } catch {
         if (pendingRemote()) retryPending();
         else retryCovers();
@@ -309,6 +340,7 @@ function PlaylistContent({
     function retryPending() {
       if (remoteAttempts.current >= 4) {
         setRemoteFailed(true);
+        settle();
         return;
       }
       remoteAttempts.current++;
@@ -319,7 +351,10 @@ function PlaylistContent({
       }, 1500 * 2 ** (remoteAttempts.current - 1));
     }
     function retryCovers() {
-      if (coverAttempts.current >= 3) return;
+      if (coverAttempts.current >= 3) {
+        settle();
+        return;
+      }
       coverAttempts.current++;
       coverRetry.current = window.setTimeout(() => {
         coversLoadedFor.current = "";
@@ -330,6 +365,8 @@ function PlaylistContent({
   useEffect(() => () => window.clearTimeout(coverRetry.current), []);
   const coverOf = (trackId: string | null, own: SongCoverData | null) =>
     (trackId ? covers[trackId] : null) ?? own;
+  const coverPending = (trackId: string | null, own: SongCoverData | null) =>
+    coversBusy && Boolean(trackId) && !coverOf(trackId, own);
 
   const people = data?.people ?? [];
   const eligible = people.filter((person) => person.eligible);
@@ -599,7 +636,28 @@ function PlaylistContent({
     />
   );
 
-  if (!data && !error) return <AppLoader />;
+  if (!data && !error)
+    return (
+      <div className={`pl pl--${theme}`}>
+        <div className="pl-inner">
+          <header className="pl-top">
+            <Link className="pl-iconbtn pl-iconbtn--back" to={backHref} aria-label={PLAYLIST.indietro}>
+              <PlaylistIcon name="back" width={22} height={22} />
+            </Link>
+          </header>
+          <span className="sr-only" role="status">
+            {PLAYLIST.caricoPlaylist}
+          </span>
+          <div className="pl-mosaic pl-skel" aria-hidden="true" />
+          <div className="pl-title pl-skel-title" aria-hidden="true">
+            <span className="pl-skel" />
+            <span className="pl-skel" />
+          </div>
+          <span className="pl-skel pl-skel-add" aria-hidden="true" />
+          <TrackSkeletons count={6} />
+        </div>
+      </div>
+    );
   if (!moment || !view)
     return (
       <div className={`pl pl--${theme}`}>
@@ -684,14 +742,21 @@ function PlaylistContent({
         </header>
 
         <div
-          className={`pl-mosaic${mosaic.length === 1 ? " pl-mosaic--single" : ""}`}
+          className={`pl-mosaic${
+            remotePending && songs.length === 0 && !remoteFailed
+              ? " pl-skel"
+              : mosaic.length === 1
+                ? " pl-mosaic--single"
+                : ""
+          }`}
           aria-hidden="true"
         >
-          {mosaic.map((cover, index) => (
+          {remotePending && songs.length === 0 && !remoteFailed ? null : mosaic.map((cover, index) => (
             <SongCover
               key={index}
               cover={cover}
               size={mosaic.length === 1 ? 200 : 100}
+              pending={!cover && coversBusy && songs.some((song) => song.trackId)}
               eager
               className="pl-mosaic__cell"
             />
@@ -793,7 +858,12 @@ function PlaylistContent({
         ) : null}
         {restricted ? null : songs.length === 0 && remotePending ? (
           remoteFailed ? null : (
-            <p className="pl-note pl-note--page" role="status">{PLAYLIST.caricoPlaylist}</p>
+            <>
+              <span className="sr-only" role="status">
+                {PLAYLIST.caricoPlaylist}
+              </span>
+              <TrackSkeletons count={6} />
+            </>
           )
         ) : songs.length === 0 ? (
           <p className="pl-note pl-note--page">{PLAYLIST.elencoVuoto}</p>
@@ -809,7 +879,11 @@ function PlaylistContent({
                   <span className="pl-track__n" aria-hidden="true">
                     {index + 1}
                   </span>
-                  <SongCover cover={coverOf(song.trackId, song.cover)} size={48} />
+                  <SongCover
+                    cover={coverOf(song.trackId, song.cover)}
+                    pending={coverPending(song.trackId, song.cover)}
+                    size={48}
+                  />
                   <div className="pl-track__text">
                     <p className={`pl-track__title${own ? " pl-track__title--own" : ""}`}>
                       {own ? <span className="pl-owndot" aria-hidden="true" /> : null}
@@ -847,6 +921,14 @@ function PlaylistContent({
             })}
           </ol>
         )}
+        {!restricted && songs.length > 0 && remotePending && !remoteFailed ? (
+          <>
+            <span className="sr-only" role="status">
+              {PLAYLIST.caricoPlaylist}
+            </span>
+            <TrackSkeletons count={3} />
+          </>
+        ) : null}
       </div>
 
       {!sheet && !menuSong ? toastNode(false) : null}

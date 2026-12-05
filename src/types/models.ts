@@ -338,6 +338,9 @@ export interface Event {
   // Richieste senza account (docs/NOTTE_DEI_RECORD_SENZA_ACCOUNT.md): chiude solo
   // l'invio, spento di default. Il client lo legge dal contesto pubblico.
   recordsGuestEnabled?: boolean;
+  // Momenti del programma pubblicati (scritto da momentsAdmin): serve solo a
+  // mostrare lo skeleton del programma mentre carica.
+  publishedMoments?: number;
   surveyGuestEnabled?: boolean;
   requiresParentalConsent: boolean;
   requiresPhotoRelease: boolean;
