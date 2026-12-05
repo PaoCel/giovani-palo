@@ -20,6 +20,7 @@ Sostituisce, per il tipo `playlist`, la riga di
 | Sotto i 14 anni | chi usa l'app con meno di 14 anni non cerca su Spotify: scrive titolo e cantante, un dirigente trova il brano, con l'avviso "Spotify permette la ricerca da 14 anni in su: scrivi titolo e cantante, la cerca un dirigente." Un genitore adulto cerca per il figlio | Paolo, 2026-12-05 |
 | Contenuti non `explicit` ma volgari | rischio accettato con "Segnala" dei ragazzi | Paolo, 2026-12-05 |
 | Canzone rimossa o non approvata riproposta | torna **in attesa** (non in playlist): la rivede un dirigente | Paolo, 2026-12-05 |
+| Vista playlist | stile playlist di Spotify (copertina a mosaico, tracklist numerata, azioni nel menu "⋯", "Le tue proposte" in un foglio); **scura di default**, tasto per passare alla chiara, scelta salvata sul dispositivo | Paolo, 2026-12-05 |
 | Configurabile | tipo di momento creato e gestito dall'admin nell'editor "Programma" | Paolo |
 
 ## Vincoli Spotify (verificati il 2026-12-05)
