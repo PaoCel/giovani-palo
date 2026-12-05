@@ -1,155 +1,293 @@
 # Playlist Spotify: momento `playlist` dell'attività
 
-Stato: **bozza del 2026-12-05**, decisioni di Paolo in chat lo stesso giorno.
-Task `gugd-playlist-spotify`. Prima attività: gran galà, metà gennaio 2027.
+Stato: **v2 del 2026-12-05**, dopo la review di Codex (BLOCKED, 12 punti) e le
+regole Spotify verificate lo stesso giorno. Task `gugd-playlist-spotify`.
+Prima attività: gran galà, metà gennaio 2027.
 Sostituisce, per il tipo `playlist`, la riga di
-[PROGRAMMA_A_MOMENTI.md](PROGRAMMA_A_MOMENTI.md): il titolo libero diventa una
-ricerca su Spotify, e la canzone finisce davvero in una playlist.
+[PROGRAMMA_A_MOMENTI.md](PROGRAMMA_A_MOMENTI.md). Base di codice reale:
+[PROGRAMMA_PRIMO_INCREMENTO.md](PROGRAMMA_PRIMO_INCREMENTO.md) (esistono solo
+`info` e `turni`, entries `approved`/`withdrawn`, pubblico `registered`).
 
-## Decisioni di Paolo (2026-12-05)
+## Decisioni
 
-| Tema | Decisione |
-| --- | --- |
-| Inserimento | la canzone va in playlist **subito** |
-| Testi espliciti | le canzoni segnate `explicit` da Spotify vanno **in attesa**: le approvano gli admin del palo |
-| Dopo il galà | un tasto apre la playlist a tutti i ragazzi ("Apri in Spotify") |
-| Canzoni a testa | default 5, modificabile dall'admin per momento, "Nessun limite" possibile (confermato da Paolo) |
-| Account Spotify | Premium del fratello di Paolo, dirigente: è proprietario dell'app Spotify e della playlist |
-| Configurabile | è un tipo di momento: ogni admin lo crea, lo apre, lo chiude dall'editor "Programma" |
+| Tema | Decisione | Chi |
+| --- | --- | --- |
+| Inserimento | la canzone va in playlist **subito** | Paolo |
+| Testi espliciti | le canzoni `explicit` vanno **in attesa**, le approvano gli admin del palo | Paolo |
+| Dopo il galà | un tasto mostra ai ragazzi "Apri in Spotify" | Paolo |
+| Canzoni a testa | default 5, modificabile dall'admin per momento, "Nessun limite" possibile | Paolo |
+| Account | Premium di Claudio (dirigente): proprietario dell'app Spotify e delle playlist. Client ID `2640d69c80e645efae20e3d9f0cba856`, secret `SPOTIFY_CLIENT_SECRET` v1 | Paolo |
+| Sotto i 14 anni | chi usa l'app con meno di 14 anni non cerca su Spotify: scrive titolo e artista, un dirigente trova il brano. Un genitore adulto cerca per il figlio | raccomandazione, Paolo non ha obiettato |
+| Contenuti non `explicit` ma volgari | rischio accettato con "Segnala" e blocco della riproposta | raccomandazione, Paolo non ha obiettato |
+| Configurabile | tipo di momento creato e gestito dall'admin nell'editor "Programma" | Paolo |
 
-## Vincoli di Spotify (verificati il 2026-12-05)
+## Vincoli Spotify (verificati il 2026-12-05)
 
-- App in **Development Mode** (l'Extended Quota è solo per aziende grandi):
-  il proprietario deve avere **Premium**, se scade la funzione si ferma;
-  massimo **5 account Spotify** collegati per app. I ragazzi non si collegano
-  mai a Spotify: contano solo gli account che fanno "Collega Spotify".
-- Ricerca: `GET /v1/search?type=track`, al massimo **10 risultati** per pagina.
-- Playlist: `POST /v1/me/playlists`, `POST|DELETE|GET /v1/playlists/{id}/items`
-  (i vecchi `/tracks` sono stati tolti a febbraio 2026), `PUT /v1/playlists/{id}`
-  per pubblico/privato. Il contenuto si legge solo per playlist proprie.
-- Quota di chiamate per account sviluppatore, risposta 429 con `Retry-After`.
-- Una playlist privata **non si incorpora** né si apre da link per altri:
-  ai ragazzi mostriamo il nostro elenco, non il player di Spotify.
-- Redirect URI: HTTPS, oppure `http://127.0.0.1:PORT` in locale (`localhost`
-  vietato), corrispondenza esatta.
+- **Development Mode**: proprietario con Premium (se scade si ferma tutto),
+  massimo 5 account collegati. I ragazzi non si collegano mai.
+- **Refresh token valido 6 mesi** dalla prima autorizzazione, poi
+  `400 invalid_grant`: serve un nuovo "Collega Spotify". Salviamo
+  `authorizedAt` e avvisiamo l'admin dal quinto mese.
+- Ricerca `GET /v1/search?type=track`, al massimo 10 risultati per pagina.
+  Playlist: `POST /v1/me/playlists`, `GET|POST|DELETE /v1/playlists/{id}/items`
+  (corpo DELETE `{items:[{uri}]}`), `PUT /v1/playlists/{id}`. Brano singolo:
+  `GET /v1/tracks/{id}` (il lookup multiplo non c'è più in Development Mode).
+- `public: false` **non è un controllo d'accesso**: toglie la playlist da
+  profilo e ricerca, ma chi ha il link la apre. Per questo il link non esce
+  mai dall'app finché l'admin non la apre ai ragazzi. Mai `collaborative`.
+- Policy: attribuzione con il marchio Spotify e link a Spotify vicino a ogni
+  copertina e metadato; copertine come le dà Spotify (solo ridimensionate) e
+  non conservate oltre il necessario (gli URL scadono). Clausola III.8:
+  niente prodotti rivolti a bambini, blocco per chi si sa essere bambino
+  (da qui la soglia dei 14 anni, età del consenso digitale in Italia).
+- Quota per account sviluppatore: `429` con `Retry-After` (rate limit) oppure
+  `reason: QUOTA_EXCEEDED` (quota), da trattare in modo diverso.
 
-## Chi vede, chi scrive
+## Modello dati (solo server; client solo tramite callable)
 
-| Dato | Dove | Chi legge | Chi scrive |
-| --- | --- | --- | --- |
-| Collegamento Spotify del palo (refresh token cifrato, nome account, scope) | `stakes/{s}/integrations/spotify` | nessun client | solo server (`spotifyConnect`) |
-| Stato OAuth in corso (`state`, uid, scadenza 10 min) | `stakes/{s}/integrations/spotify/states/{state}` | nessun client | solo server |
-| Momento `playlist` con `playlist: {spotifyPlaylistId, url, isPublic, maxPerPerson}` | `stakes/{s}/activities/{a}/moments/{m}` | via `momentsParticipant` / `momentsAdmin` | solo server (`momentsAdmin`) |
-| Canzone (`trackId`, titolo, artisti, copertina, `explicit`, `status`, `supporters`, `syncState`) | `moments/{m}/songs/{trackId}` | via callable, mai chi l'ha proposta | solo server |
-| Proposta di un iscritto (`registrationId`, `ownerUids`, `trackId`, `status`) | `moments/{m}/entries/{registrationId}_{trackId}` | il proprio gestore via callable; admin | solo server |
+Tutti i path nuovi hanno nelle rules un `match` con `allow read, write: if
+false` esplicito (gate pre-commit). Le callable Admin SDK fanno loro i
+controlli: le rules non proteggono niente lì.
 
-- Tutto passa dalle callable, come oggi per i momenti (rules: nessuna
-  scorciatoia SDK, `allow read, write: if false` esplicito sui path nuovi per
-  il gate). Nessun indice composito nuovo previsto: le query sono per
-  documento o per `ownerUids array-contains` già indicizzato; si verifica
-  nell'emulatore con le query esatte.
-- Ai ragazzi non arriva mai il nome di chi ha proposto una canzone; agli admin sì
-  (servono per moderare).
-- A Spotify non va nessun dato dei ragazzi: solo il testo cercato e gli id dei
-  brani, dal nostro server con il token del palo.
-- `SPOTIFY_CLIENT_SECRET` e `SPOTIFY_TOKEN_KEY` (cifratura del refresh token)
-  sono secret Firebase; il Client ID è un parametro pubblico.
-- Cancellazione account: le proposte seguono il ritiro d'ufficio già previsto
-  per le entries dei momenti (`account_deleted`); se una canzone resta senza
-  sostenitori esce dalla playlist. Scollegare Spotify cancella il token.
+`stakes/{s}/integrations/spotify`:
+`status` (`connected` | `expired` | `disconnected`), `epoch` (intero, cresce a
+ogni collegamento e scollegamento), `accountId`, `accountName`, `scopes`,
+`authorizedAt`, `refreshTokenEnc` (AES-GCM con `SPOTIFY_TOKEN_KEY`),
+`candidate` (account diverso in attesa di conferma, scade in 15 minuti),
+`connectedBy`, `updatedAt`.
+`.../spotify/oauthStates/{state}`: `uid`, `stakeId`, `epoch`, `returnTo`,
+`expiresAt` (10 minuti), cancellato al primo uso in transazione.
 
-## Funzioni (Functions v2, `europe-west1`)
+Momento `type: "playlist"`, campo `playlist`:
+`{maxPerPerson: number|null, spotifyPlaylistId, spotifyUrl,
+creationRequestId, accountId, openToParticipants: bool, desiredRevision,
+syncedRevision, syncState: 'ok'|'pending'|'retry'|'blocked', syncError,
+nextSyncAt}`.
 
-- `spotifyConnect` (admin del palo): `start` crea lo `state` e restituisce
+`moments/{m}/songs/{trackId}`: metadati presi **dal server** con
+`GET /v1/tracks/{id}` (`title`, `artists`, `albumId`, `explicit`, `uri`,
+`durationMs`; copertina non conservata), `decision` (`auto` | `pending` |
+`approved` | `rejected` | `removed`), `decisionPrevious`, `decidedBy`,
+`decidedAt`, `supporters` (entries attive), `reportCount`, `revision`.
+In playlist ⇔ `decision ∈ {auto, approved}` e `supporters > 0` e momento
+non nascosto né eliminato.
+
+`moments/{m}/entries/{registrationId}__{trackId}` (id deterministico: due
+tocchi sono lo stesso documento): `registrationId`, `ownerUids`, `trackId`,
+`kind` (`track` | `request` per i sotto i 14), `request: {title, artist}`,
+`status` (`active` | `withdrawn`), `withdrawnReason` (`participant` |
+`registration_inactive` | `account_deleted`), `lastRequestId`, `revision`,
+`createdAt`, `reportedTrack: bool`.
+Le richieste dei sotto i 14 hanno id `{registrationId}__req_{n}`.
+
+`moments/{m}/syncLocks/playlist`: lease del worker (`holder`, `expiresAt`).
+`moments/{m}/managedUris/{trackId}`: brani che l'app ha aggiunto (le
+rimozioni toccano solo questi: ciò che Claudio aggiunge a mano resta).
+
+Adattamenti al codice esistente, in scope:
+- il contesto partecipante (`activityMoments.js:410`) oggi confronta
+  `entry.id` con l'id dell'iscrizione: per `playlist` legge le entries per
+  `registrationId` e `trackId`;
+- il riconciliatore delle iscrizioni (ritiro/ripristino d'ufficio) e il
+  cleanup account trattano anche le entries `playlist` (stato `active`) e
+  aggiornano `supporters` nella stessa transazione;
+- l'eliminazione dell'attività elimina anche `songs`, `syncLocks`,
+  `managedUris`; la playlist su Spotify non viene cancellata (la tiene Claudio);
+- `momentsCore` impara il tipo `playlist`, i campi e la validazione; le risposte
+  partecipante ne espongono solo la vista pubblica.
+
+## Funzioni (v2, `europe-west1`)
+
+**`spotifyConnect`** (admin del palo, ricontrollato a ogni passo):
+- `start`: `state` casuale da 32 byte legato a uid, palo, `epoch`; restituisce
   l'URL di autorizzazione (scope `playlist-modify-private
-  playlist-modify-public playlist-read-private`); `finish` riceve
-  `code` e `state` dalla pagina `/admin/spotify`, scambia il codice, salva il
-  token cifrato e il nome dell'account; `disconnect`.
-- `momentsAdmin`, tipo `playlist`: alla prima pubblicazione crea la playlist
-  privata con il titolo del momento; azioni nuove `approveSong`,
-  `rejectSong`, `removeSong`, `restoreSong`, `setPlaylistPublic`.
-- `momentsParticipant`: `searchSongs` (proxy della ricerca, tetto di
-  frequenza per uid, cache breve per testo), `proposeSong`, `withdrawSong`.
-- Scrittura su Firestore in transazione **prima**, Spotify dopo: se Spotify
-  fallisce la canzone resta `syncState: pending` e un job ogni 10 minuti la
-  riallinea. La verità è Firestore; l'admin vede "Da sincronizzare con Spotify".
-- Modifiche fatte a mano nell'app Spotify non tornano nell'app (versione 1):
-  la playlist si gestisce da qui.
+  playlist-modify-public playlist-read-private`, `show_dialog=true`).
+- `finish({code, state})` dalla pagina `/admin/spotify`: consuma lo `state` in
+  transazione (monouso, scaduto ⇒ errore), ricontrolla ruolo ed `epoch`,
+  scambia il codice, verifica gli scope ottenuti, legge `GET /v1/me`. Stesso
+  account o nessun collegamento ⇒ salva. Account diverso ⇒ `candidate`:
+  l'admin vede "Collegato come X. Vuoi sostituire Y?" con "Sostituisci" e
+  "Annulla"; finché non conferma resta il collegamento di prima.
+- `disconnect`: conferma con l'avviso "Tutte le playlist del palo smettono di
+  aggiornarsi"; cancella il token, `status: disconnected`, `epoch + 1`; i
+  worker in corso si fermano al controllo dell'`epoch`.
+- `invalid_grant` ⇒ `status: expired`, nessun nuovo tentativo, banner
+  "Ricollega Spotify". Token e codici mai nei log.
+
+**`momentsAdmin`**, tipo `playlist`:
+- `publish` la prima volta crea la playlist privata in modo idempotente:
+  `creationRequestId` salvato prima della chiamata, descrizione con
+  `gugd:<momentId>`; a un nuovo tentativo cerca prima tra le playlist
+  dell'account quella con il marcatore. Ripubblicare non la ricrea mai.
+- azioni sulle canzoni, ognuna con `expectedRevision` e il suo inverso:
+  `approve` (pending→approved), `backToPending` (approved/rejected→pending),
+  `reject` (pending→rejected), `remove` (auto/approved→removed),
+  `restore` (removed→`decisionPrevious`), `matchRequest` (richiesta di un
+  sotto i 14 → entry `track` sul brano scelto, decisione `approved`),
+  `dismissRequest`, `setOpenToParticipants(bool)`.
+  Le azioni dei dirigenti non sono soggette al tetto.
+- vista "Gestisci": canzoni per decisione, sostenitori con nome, segnalazioni,
+  richieste da cercare, stato della sync e del collegamento.
+
+**`momentsParticipant`**:
+- `searchSongs({momentId, q, page})`: solo per iscritti con il momento aperto
+  e chi usa l'app ha almeno 14 anni; token client credentials (non quello di
+  Claudio); `q` normalizzato, 2-80 caratteri, cache per testo 10 minuti,
+  richieste uguali accorpate, al massimo 2 pagine; limite per uid 15
+  ricerche al minuto; il testo cercato non va nei log.
+- `proposeSong({momentId, registrationId, trackId, requestId})`: rilegge
+  l'appartenenza dell'iscrizione come oggi (non si fida di `ownerUids`
+  copiato), controlla apertura e tetto nella stessa transazione che crea
+  l'entry e incrementa `supporters`. Canzone `removed` o `rejected` ⇒ "Questa
+  canzone è stata tolta da un dirigente", nessuna entry. `explicit` ⇒
+  `decision: pending` se nuova. Stessa `requestId` ⇒ stessa risposta, nessun
+  secondo +1.
+- `requestSong({momentId, registrationId, title, artist, requestId})`: per chi
+  ha meno di 14 anni; conta nel tetto; va in "Richieste da cercare".
+- `withdrawSong` / `undoWithdraw` / `undoPropose` (con la `revision` letta;
+  se nel frattempo è cambiata: "Non si può più annullare: è cambiata nel
+  frattempo"), `reportSong` (una volta per iscrizione, `reportCount + 1`).
+- risposta: canzoni in playlist con titolo, artisti, conteggio sostenitori,
+  link Spotify, `mine` e `reportedByMe`; le proprie in attesa, rifiutate o
+  rimosse solo al gestore dell'iscrizione; mai i nomi degli altri.
+  Copertine: dalla lettura della playlist (`GET items`, cache server 10
+  minuti) e per i brani fuori playlist da `GET /v1/tracks/{id}`.
+
+**Sync** (verità in Firestore, Spotify allineato):
+- ogni cambiamento che tocca l'insieme desiderato incrementa
+  `desiredRevision`; un trigger sul momento e un job ogni 5 minuti
+  riallineano.
+- worker per playlist con lease (`syncLocks/playlist`, 2 minuti): legge gli
+  item remoti, calcola l'insieme desiderato, aggiunge i mancanti, toglie solo
+  quelli in `managedUris` non più desiderati, poi scrive `syncedRevision` se
+  `desiredRevision` non è cambiato nel frattempo, altrimenti ripete. Il diff
+  rende sicuri i tentativi ripetuti (niente doppioni se una risposta si perde)
+  e le aggiunte tardive dopo un ritiro.
+- `429` con `Retry-After` ⇒ `nextSyncAt` di conseguenza; `QUOTA_EXCEEDED` ⇒
+  `retry` con attesa di un'ora e banner; `invalid_grant` ⇒ collegamento
+  `expired`; `404` della playlist ⇒ `blocked` e "La playlist non esiste più
+  su Spotify: creane una nuova" (azione esplicita). Le rimozioni hanno la
+  precedenza sulle aggiunte.
+- Momento nascosto: la sync si ferma (la playlist resta com'è su Spotify, il
+  link non è mai uscito); i ragazzi non vedono più la card; le proposte restano
+  e "Rendi visibile" riprende da dove era. Non si elimina un momento con
+  proposte (regola esistente).
 
 ## Superfici
 
-Ragazzo (card del momento in `ActivityProgram`, pagina dell'attività):
+Ragazzo e genitore (card del momento in `ActivityProgram`):
 
-1. **Card chiusa**: titolo ("Playlist del galà"), "12 canzoni · aperta fino a
-   ven 17", azione "Aggiungi una canzone".
-2. **Ricerca**: campo "Cerca titolo o artista", risultati con copertina,
-   titolo, artisti, pill "E" se esplicita, tasto "Aggiungi"; "Già in
-   playlist" diventa "+1".
-3. **Dopo l'aggiunta**: toast "Aggiunta alla playlist" con "Annulla";
-   per le esplicite "In attesa: la approva un dirigente".
-4. **Elenco**: canzoni in playlist (copertina, titolo, artista, "+3"), le
-   proprie con "Tua" e "Togli"; in fondo "Le tue in attesa".
-5. **Dopo il galà, se aperta a tutti**: "Apri in Spotify".
-6. Genitore: stessa card con "Per chi?" se gestisce più iscritti.
+1. **Card**: marchio proprio, "Playlist del galà", "12 canzoni · aperta fino a
+   ven 17", "Aggiungi una canzone". Marchio Spotify ("Con Spotify") nel blocco.
+2. **Per chi?** se l'account gestisce più iscritti, prima di cercare.
+3. **Ricerca** (dai 14 anni, o genitore): risultati con copertina, titolo,
+   artisti, pill "E", "Aggiungi", "Già in playlist" → "+1", link "Apri in
+   Spotify" su ogni riga. Contatore "2 delle tue 5 canzoni".
+4. **Sotto i 14 anni**: "Scrivi titolo e artista: la cerca un dirigente",
+   due campi, "Invia".
+5. **Toast** 8 secondi: "Aggiunta alla playlist" / "In attesa: la approva un
+   dirigente" / "Richiesta inviata", con "Annulla" legato a quella proposta.
+6. **Elenco**: canzoni in playlist con "+N" (N conta tutti i sostenitori,
+   compreso il proprio), "Tua" e "Togli" sulle proprie, "Segnala" nel menu
+   della riga; sezione "Le tue in attesa", "Non approvate" e "Tolte da un
+   dirigente" (solo le proprie, con "Ritira").
+7. **Tetto raggiunto**: "Hai usato le tue 5 canzoni: togline una per
+   aggiungerne un'altra".
+8. **Chiusa**: "Le proposte sono chiuse", elenco senza azioni.
+9. **Aperta ai ragazzi**: "Apri in Spotify".
+10. **Errore**: "Spotify non risponde, riprova tra poco", testo nel campo.
 
-Admin (tab "Programma", momento `playlist`):
+Admin (tab "Programma"):
 
-1. **Modulo**: titolo, giorno e ora, apertura e chiusura proposte,
-   "Canzoni a testa" (numero o "Nessun limite"), blocco "Spotify":
-   "Collega Spotify" oppure "Collegato come Mario R. · Scollega".
-2. **Gestisci**: tab "In playlist" (con chi l'ha proposta, "Rimuovi"),
-   "In attesa" (esplicite, "Approva" / "Rifiuta"), "Rimosse" ("Ripristina").
-3. **Dopo il galà**: "Apri la playlist ai ragazzi" / "Rendila di nuovo privata".
+1. **Modulo**: titolo, giorno e ora, apertura e chiusura proposte, "Canzoni a
+   testa" (numero, "Nessun limite"), blocco Spotify: "Collega Spotify" /
+   "Collegato come Claudio C. · Scollega" / "Collegamento scaduto: ricollega".
+2. **Conferma account diverso**: "Sostituisci" / "Annulla".
+3. **Gestisci**, quattro schede: "In playlist" (sostenitori, segnalazioni,
+   "Rimuovi"), "In attesa" (esplicite e richieste da cercare: "Approva",
+   "Rifiuta", "Cerca su Spotify"), "Non approvate" ("Riporta in attesa"),
+   "Rimosse" ("Ripristina"). Ogni azione ha il toast "Annulla".
+4. **Banner**: "Ricollega Spotify" / "Spotify ha raggiunto il limite di
+   richieste: riprova tra un'ora" / "4 canzoni da sincronizzare".
+5. **Dopo il galà**: "Apri la playlist ai ragazzi" / "Nascondi il link ai
+   ragazzi" (testo: "Chi ha già aperto il link può continuare ad aprirla").
 
 ## Stati e ritorni
 
-Canzone:
+Canzone (decisione dei dirigenti, separata dai sostegni):
 
-| Stato | Ragazzo che l'ha proposta | Altri ragazzi | Admin | Come si annulla |
+| Decisione | Chi l'ha proposta | Altri ragazzi | Admin | Ritorno |
 | --- | --- | --- | --- | --- |
-| `in_playlist` | "Tua", "Togli" | in elenco, "+1" | "Rimuovi" | "Togli" del ragazzo ritira solo il suo sostegno; esce da Spotify quando non resta nessuno |
-| `pending` (esplicita) | "In attesa", "Ritira" | non la vede | "Approva", "Rifiuta" | "Approva" la mette in Spotify; "Rifiuta" ha "Annulla" e poi resta in "Rifiutate" con "Riporta in attesa" |
-| `rejected` | "Non approvata", senza motivo obbligatorio | non la vede | "Riporta in attesa" | torna `pending` con gli stessi sostenitori |
-| `removed` (dall'admin) | "Tolta da un dirigente" | sparisce | "Ripristina" | "Ripristina" la rimette in Spotify con i sostenitori di prima |
-| `withdrawn` (nessun sostenitore) | sparisce, riproponibile | sparisce | non la vede in playlist | riproporla la rimette |
+| `auto` (non esplicita) | "Tua", "Togli" | in elenco, "+1", "Segnala" | "Rimuovi" | "Togli" ritira solo il proprio sostegno; toast "Annulla" |
+| `pending` | "In attesa", "Ritira" | non la vede | "Approva", "Rifiuta" | toast "Annulla" riporta a `pending` |
+| `approved` | come `auto` | come `auto` | "Rimuovi", "Riporta in attesa" | "Riporta in attesa" la toglie da Spotify |
+| `rejected` | "Non approvata", "Ritira" | non la vede | "Riporta in attesa" | toast "Annulla"; poi scheda "Non approvate" |
+| `removed` | "Tolta da un dirigente", "Ritira" | sparisce | "Ripristina" | torna a `decisionPrevious` con i sostenitori di prima |
 
-Proposta del ragazzo: `active` ↔ `withdrawn` ("Togli" e toast "Annulla"
-riportano lo stato di prima). Il tetto conta le proposte `active`, comprese
-quelle in attesa; una rifiutata o rimossa non conta. Un "+1" conta nel tetto.
+La decisione resta anche a zero sostenitori: riproporre una canzone rifiutata
+o rimossa non la rimette in playlist.
 
-Momento: stati e ritorni di
-[PROGRAMMA_A_MOMENTI.md](PROGRAMMA_A_MOMENTI.md) (bozza, pubblicato,
-nascosto). In più:
+Proposta: `active` ↔ `withdrawn`. "Annulla" e "Togli" riportano lo stato di
+prima se la `revision` non è cambiata. Il tetto conta le proposte `active`
+(comprese le richieste e le canzoni in attesa), non quelle su canzoni
+`rejected` o `removed`; si controlla solo quando il ragazzo aggiunge. Ripristini
+d'ufficio (iscrizione riattivata) e dei dirigenti possono superarlo: il
+ragazzo vede il tetto pieno finché non ne toglie una.
 
-| Stato | Ragazzo | Admin | Come si annulla |
+Collegamento Spotify:
+
+| Stato | Admin | Ragazzo | Ritorno |
 | --- | --- | --- | --- |
-| Spotify non collegato | il momento non si pubblica | "Collega Spotify per pubblicarla" | collegando |
-| Spotify scollegato o Premium scaduto | le proposte restano accettate, "Spotify non risponde: la canzone arriva in playlist appena torna" | banner "Ricollega Spotify", conteggio da sincronizzare | ricollegando lo **stesso** account il job riallinea; un account diverso crea una playlist nuova (con conferma) |
-| Proposte chiuse | elenco senza "Aggiungi" | "Riapri" | "Riapri" |
-| Playlist aperta a tutti | "Apri in Spotify" | "Rendila di nuovo privata" | stesso tasto |
+| mai collegato | "Collega Spotify per pubblicarla", "Pubblica" spento | niente | collegando |
+| `connected` | "Collegato come …", "Scollega" | normale | "Scollega" con conferma |
+| candidato diverso | "Sostituisci" / "Annulla" | normale | "Annulla" tiene quello di prima |
+| `expired` / `disconnected` | banner "Ricollega Spotify", conteggio da sincronizzare | proposte accettate se la ricerca funziona; "arriva in playlist appena Spotify torna" | ricollegando lo **stesso** account la sync riparte; un account diverso chiede conferma e crea playlist nuove |
+
+Momento: stati di [PROGRAMMA_A_MOMENTI.md](PROGRAMMA_A_MOMENTI.md) come
+implementati oggi (bozza, pubblicato, nascosto), più: proposte chiuse
+("Riapri"), aperta ai ragazzi ("Nascondi il link ai ragazzi").
 
 ## Utente che sbaglia
 
 | Caso | Comportamento |
 | --- | --- |
-| Tocca "Aggiungi" sulla canzone sbagliata | toast "Annulla" per 8 secondi, poi "Togli" dall'elenco |
-| Propone una canzone già in playlist | diventa "+1", non un doppione in Spotify |
-| Stessa canzone in versioni diverse (live, remix) | sono brani diversi per Spotify: l'admin può rimuovere il doppione |
-| Finisce le canzoni | "Hai usato le tue 5 canzoni: togline una per aggiungerne un'altra" |
+| "Aggiungi" sulla canzone sbagliata | toast "Annulla", poi "Togli" |
+| Doppio tocco, risposta persa, retry | stessa `requestId` e stesso id dell'entry: un solo sostegno |
+| Genitore con due figli: aggiunge per A, passa a B, tocca "Annulla" | l'annullamento resta legato all'entry di A |
+| Chiude il foglio con la richiesta in corso | la risposta aggiorna l'elenco se il contesto è lo stesso; altrimenti si scarta |
+| Cambia account a metà | risultati e toast legati a uid+palo+momento si scartano |
+| Già in playlist | "+1", niente doppioni su Spotify |
+| Versioni diverse (live, remix) | brani diversi: il dirigente può rimuovere il doppione |
+| Tetto raggiunto | messaggio del tetto, "Aggiungi" spento |
 | Chiusura passata mentre cerca | "Le proposte sono chiuse" |
-| Ricerca senza risultati o Spotify lento | "Nessun risultato" / "Spotify non risponde, riprova tra poco"; il testo resta nel campo |
-| Iscrizione annullata | proposte ritirate d'ufficio, sostegni tolti; tornano se l'iscrizione torna attiva |
-| Admin rimuove per sbaglio | "Ripristina" in "Rimosse" |
-| Admin scollega Spotify per sbaglio | conferma con l'avviso; ricollegando lo stesso account non si perde niente |
+| Spotify lento o giù | "Spotify non risponde, riprova tra poco", testo nel campo |
+| Iscrizione annullata e poi riattivata | proposte ritirate d'ufficio e ripristinate, anche oltre il tetto |
+| Dirigente approva o rimuove per sbaglio | toast "Annulla", poi "Riporta in attesa" / "Ripristina" |
+| Collega l'account sbagliato | conferma "Sostituisci" / "Annulla" prima di cambiare |
+| Scollega per sbaglio | conferma; ricollegando lo stesso account non si perde niente |
+| Canzone volgare non `explicit` | "Segnala"; il dirigente la rimuove e non si può riproporre |
+
+## Privacy e ciclo di vita
+
+- A Spotify vanno solo il testo cercato (che resta fuori dai nostri log) e gli
+  id dei brani, dal nostro server; nessun nome, email o età.
+- Ai ragazzi mai i nomi di chi ha proposto; ai dirigenti sì.
+- Cancellazione account: entries ritirate d'ufficio (`account_deleted`),
+  `supporters` aggiornati, la sync toglie le canzoni rimaste senza sostegno.
+- Pagina privacy: aggiungere Spotify come servizio usato per la ricerca dei
+  brani (nessun dato personale condiviso).
+- Secret: `SPOTIFY_CLIENT_SECRET`, `SPOTIFY_TOKEN_KEY` (da creare al deploy,
+  con conferma). Client ID pubblico nel codice.
 
 ## Fasi
 
-1. Spec, mockup, review di un altro modello (questa).
-2. Server: `spotifyConnect`, tipo `playlist` in `momentsCore`, ricerca,
-   proposte, moderazione, sync, rules con `if false` esplicito; test puri e
-   nell'emulatore con un utente normale; prova con l'app Spotify vera.
-3. Client: card del ragazzo, modulo e gestione admin, pagina `/admin/spotify`,
-   copy in `src/copy/momenti.ts`.
-4. Collaudo nel browser loggato (ragazzo, genitore, admin) e su Safari iOS;
-   deploy rules → functions → hosting con conferma di Paolo; "Collega
-   Spotify" con il proprietario dell'account.
+1. Spec v2, mockup v2, seconda review (questa).
+2. Server: `spotifyConnect`, tipo `playlist`, ricerca, proposte, moderazione,
+   sync, adattamenti, rules con `if false`; test puri, emulatore con le query
+   esatte e utenti normali, prova con la vera app Spotify su una playlist di
+   prova.
+3. Client: card, ricerca, elenco, modulo e gestione admin, pagina
+   `/admin/spotify`, copy in `src/copy/momenti.ts`.
+4. Collaudo nel browser loggato (ragazzo ≥14, ragazzo <14, genitore con due
+   figli, admin) e Safari iOS; deploy rules → functions → hosting con
+   conferma; "Collega Spotify" con Claudio.
