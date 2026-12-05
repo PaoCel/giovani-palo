@@ -443,7 +443,7 @@ Gala 2027" in produzione è in bozza e non ha ancora creato nessuna playlist.
 | --- | --- |
 | Playlist | l'admin può usare una playlist che ha già (incolla il link) invece di farne creare una nuova |
 | Vista ragazzi | mostra **tutta** la playlist di Spotify, anche i brani messi col link (copertina, titolo, artisti, mai chi li ha aggiunti) |
-| Canzone che c'è già | non consuma il tetto di chi la propone, ma la richiesta viene registrata (+1 sostenitore: ai dirigenti serve per vedere le più gettonate); su Spotify resta una copia sola; al ragazzo "È già in playlist." Vale per i brani messi col link e per quelli già in playlist dal sito |
+| Canzone che c'è già | non consuma il tetto di chi la propone, ma la richiesta viene registrata (+1 sostenitore: ai dirigenti serve per vedere le più gettonate); su Spotify resta una copia sola; al ragazzo "È già in playlist." Vale solo per i brani messi col link (decisione dopo la review: quelli già in playlist dal sito consumano il tetto) |
 | "Ascolta su Spotify" | con una playlist esistente compare **subito** (`openToParticipants: true` quando la si collega; il dirigente può sempre chiuderla) |
 
 Eccezione esplicita a "Mai `collaborative`" e a `public: false`: la playlist
@@ -506,13 +506,13 @@ dall'app. Ai ragazzi nessun nome; i brani solo-link non hanno azioni
 (nessun "Togli", nessuna "Segnala": la segnalazione richiede il documento
 `songs`). Con `source: "created"` la vista resta quella di oggi.
 
-`proposeSong`: se il brano è già in playlist (lettura remota, cache ammessa,
-oppure `songs/{trackId}` già in playlist dal sito) l'entry nasce con
+`proposeSong`: se il brano è stato messo col link (su Spotify, non in
+`managedUris`, lettura fresca: vedi "Tetto e brani del link" più sotto, che
+sostituisce la versione precedente di questo paragrafo) l'entry nasce con
 `capExempt: true` e la risposta ha `alreadyInPlaylist: true`. Il tetto conta
-solo le entries attive senza `capExempt`. La decisione del documento `songs`
-segue le regole di sempre (`explicit` ⇒ `pending`): se un brano messo col
-link poi sparisce da Spotify, la sync lo rimette solo se la decisione lo
-vuole in playlist. `undoWithdraw`/ripristini mantengono `capExempt` dell'entry.
+solo le entries attive senza `capExempt`. Le entries esenti non rendono il
+brano desiderato: se sparisce da Spotify la sync non lo rimette.
+`undoWithdraw`/ripristini mantengono `capExempt` dell'entry.
 
 "Gestisci": per ogni canzone `fromLink: true` quando è nella lettura remota e
 non in `managedUris`; per queste niente "Rimuovi", al suo posto la nota
@@ -544,8 +544,12 @@ invariato (le più gettonate in alto).
   `not_existing`. `useExistingPlaylist` gira sotto la lease della sync come la
   creazione: con un worker in corso risponde `aborted` reason `busy`.
 - `useNewPlaylist` da pubblicato: prima cambia i campi (revisione + 1), poi
-  `ensureSpotifyPlaylist`; se Spotify non risponde il momento resta senza
-  playlist e lo stesso `requestId` completa la creazione.
+  `ensureSpotifyPlaylist`. Se la creazione non finisce (lease occupata,
+  Spotify giù, collegamento scaduto) il momento resta `created` senza playlist:
+  un nuovo `useNewPlaylist`, con qualsiasi `requestId` e senza controllo di
+  revisione, riprende la creazione invece di rispondere `not_existing`. Il
+  client rilegge i momenti dopo ogni errore e mostra "Riprova" sul momento
+  pubblicato rimasto senza playlist; `busy` diventa "Il server è occupato".
 - Cambio di account con playlist esistente: `onSpotifyConnected` **non** crea
   una playlist nuova (la sync resta `blocked` `account_changed`); decide
   l'admin. Anche la pubblicazione non la sostituisce mai.
@@ -554,5 +558,66 @@ invariato (le più gettonate in alto).
   dalle risposte delle azioni. "Gestisci": `source`, `existingName`,
   `remoteLoaded`, `fromLink`; i brani solo-link hanno `decision: "auto"`,
   `supporters: 0`, `revision: 0`.
-- `capExempt` vale anche con `source: "created"` quando la canzone è già in
-  playlist dal sito (+1 fuori tetto).
+
+### Tetto e brani del link (decisione dopo la review, 2026-12-05)
+
+Sostituisce la nota precedente secondo cui `capExempt` valeva anche per i
+brani già in playlist dal sito.
+
+- L'esenzione dal tetto vale **solo** per i brani messi col link: su Spotify,
+  non in `managedUris` (generazione della playlist attuale) e visti da una
+  lettura fresca. Un brano già in playlist perché un altro ragazzo l'ha
+  proposto dal sito torna al comportamento di sempre: il +1 consuma il tetto e
+  la risposta non ha `alreadyInPlaylist`. Con `source: "created"` nessuna entry
+  è mai esente. `alreadyInPlaylist` nella risposta di `proposeSong` vuol dire
+  "esente".
+- Verifica: la lettura in cache (10 minuti) sceglie solo i candidati; per un
+  candidato il server controlla che la riga `managedUris` manchi, poi rilegge
+  la playlist senza cache e, nella transazione, ricontrolla che la riga manchi
+  ancora e che `songs/{id}` non sia cambiato dopo il controllo. Spotify lento o
+  in pausa = non esente. Un brano messo col link da meno di 10 minuti, che la
+  cache non ha ancora, consuma il tetto.
+- Le entry `capExempt` non rendono un brano "desiderato": in playlist ⇔
+  decisione `auto`/`approved` e almeno un sostenitore attivo non esente.
+  `supporters` resta il totale dei voti (più votate); `payingSupporters` conta
+  i non esenti ed è aggiornato nelle stesse transazioni di `supporters`
+  (proposta, ritiro, annulla, moderazione, abbinamento di una richiesta,
+  riconciliatore delle iscrizioni, cancellazione account). Le canzoni salvate
+  prima del campo non hanno entry esenti: vale `supporters`.
+- `undoWithdraw` di un'entry esente resta esente (niente controllo del
+  tetto); un'entry che pagava continua a pagare. L'entry nata dall'abbinamento
+  di una richiesta paga sempre.
+- Per chi ha proposto un brano del link la proposta compare "in playlist"
+  finché il brano è su Spotify (la vista lo controlla con la lettura remota).
+
+### Cache remota
+
+- `getPlaylistTracks` risponde `{items, fetchedAt}` (`fetchedAt` = quando la
+  lettura è partita). Dopo ogni scrittura su Spotify la sync svuota la cache
+  della stessa istanza e, a fine giro, scrive `remoteChangedAt` nello stato:
+  una lettura in cache più vecchia di quel momento viene rifatta senza cache
+  (vista dei ragazzi e "Gestisci").
+- Vista dei ragazzi: un brano che l'app gestisce ancora ma non vuole più (sta
+  per uscire) non si mostra anche se la lettura lo ha.
+- "Gestisci", `toSync` con playlist esistente: desiderati che non sono né su
+  Spotify né in `managedUris`, più `managedUris` non più desiderati.
+- Client: le risposte delle azioni passano da `keepRemoteTracklist`; con
+  `remoteLoaded: false` la pagina richiede `covers` fino a 4 volte con attese
+  crescenti (1,5, 3, 6, 12 secondi), poi mostra "Impossibile caricare la
+  playlist." con "Riprova".
+
+### Limiti noti (documentati, nessun codice)
+
+- **E1 → E2 → E1**: tornando alla playlist E1 dopo E2, le righe
+  `managedUris` di E1 sono già state cancellate dalla sync di E2 (altra
+  generazione). I brani che l'app aveva messo in E1 diventano "del link": la
+  sync non li toglie più e chi li propone non consuma il tetto.
+- Niente impedisce di collegare la stessa playlist a due momenti: le due sync
+  lavorano indipendenti e ognuna vede i brani dell'altra come "del link".
+- Finestra stretta di `reconcileInflight`: se qualcuno aggiunge col link lo
+  stesso brano che una sync sta aggiungendo (scrittura su Spotify fatta, riga
+  `managedUris` non ancora scritta), una proposta in quell'istante può essere
+  esente, e la riconciliazione può attribuire all'app la copia messa col link.
+  Stessa classe: tra la rimozione su Spotify e la fine della sync, un'altra
+  istanza con la cache vecchia può mostrare per qualche secondo un brano appena
+  tolto.
