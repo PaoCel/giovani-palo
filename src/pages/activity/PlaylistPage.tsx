@@ -363,6 +363,31 @@ function PlaylistContent({
     }
   }, [trackKey, coverTick, stakeId, activityId, momentId]);
   useEffect(() => () => window.clearTimeout(coverRetry.current), []);
+  // Chiusa la ricerca, la pagina scende sull'ultima canzone aggiunta e la
+  // illumina per un attimo: si vede dove è finita, senza cercarla.
+  const lastAdded = useRef<string | null>(null);
+  const [flashTrackId, setFlashTrackId] = useState<string | null>(null);
+  useEffect(() => {
+    if (sheet !== null) return;
+    const trackId = lastAdded.current;
+    lastAdded.current = null;
+    if (!trackId) return;
+    const frame = requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(
+        `.pl-track[data-track-id="${CSS.escape(trackId)}"]`,
+      );
+      if (!row) return;
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      row.scrollIntoView({ block: "center", behavior: still ? "auto" : "smooth" });
+      setFlashTrackId(trackId);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sheet]);
+  useEffect(() => {
+    if (!flashTrackId) return;
+    const timer = window.setTimeout(() => setFlashTrackId(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [flashTrackId]);
   const coverOf = (trackId: string | null, own: SongCoverData | null) =>
     (trackId ? covers[trackId] : null) ?? own;
   const coverPending = (trackId: string | null, own: SongCoverData | null) =>
@@ -493,6 +518,7 @@ function PlaylistContent({
     intents.current.settle(`withdraw|${outcome.value.entry.entryId}`);
     if (!mounted.current) return { ok: true as const };
     showMutationView(outcome.value.playlist);
+    lastAdded.current = result.trackId;
     const kind = proposalOutcome(outcome.value.entry);
     // La ricerca resta aperta: si possono aggiungere più canzoni di fila.
     showToast(
@@ -875,7 +901,11 @@ function PlaylistContent({
               const ownForPerson = song.mine.includes(personId);
               const own = ownForPerson;
               return (
-                <li className="pl-track" key={song.trackId}>
+                <li
+                  className={`pl-track${song.trackId === flashTrackId ? " pl-track--new" : ""}`}
+                  key={song.trackId}
+                  data-track-id={song.trackId ?? undefined}
+                >
                   <span className="pl-track__n" aria-hidden="true">
                     {index + 1}
                   </span>

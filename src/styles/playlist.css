@@ -452,6 +452,7 @@
   --pl-no: #a33f35;
   --pl-explicit-bg: var(--theme-muted);
   --pl-explicit-text: #fff;
+  --pl-sheet-bg: #fff;
 }
 .pl-sheet--dark {
   --pl-text: #fff;
@@ -468,6 +469,7 @@
   --pl-no: #ff8f84;
   --pl-explicit-bg: #b3b3b3;
   --pl-explicit-text: #121212;
+  --pl-sheet-bg: #282828;
 }
 .pl-sheet__stack {
   display: grid;
@@ -512,6 +514,23 @@
 .pl-search:focus-within {
   border-color: var(--pl-action);
   box-shadow: 0 0 0 3px rgba(127, 127, 127, 0.25);
+}
+/* Il campo resta in cima mentre scorrono i risultati (come in Spotify). Fondo
+   pieno sotto il colore della carta, e una fascia del colore del foglio copre
+   le righe che passano sopra. */
+.pl-search--sticky {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background-color: var(--pl-sheet-bg);
+  background-image: linear-gradient(var(--pl-card), var(--pl-card));
+  /* Allargata di 8 px: gli angoli tondi non lasciano spiragli. */
+  box-shadow: 0 -1rem 0 0.5rem var(--pl-sheet-bg);
+}
+.pl-search--sticky:focus-within {
+  box-shadow:
+    0 0 0 3px rgba(127, 127, 127, 0.25),
+    0 -1rem 0 0.5rem var(--pl-sheet-bg);
 }
 .pl-results,
 .pl-proposals {
@@ -727,6 +746,57 @@
 @media (prefers-reduced-motion: no-preference) {
   .pl-toast {
     animation: pl-rise 0.22s ease both;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Fogli della playlist: salgono dal basso invece di comparire di colpo. */
+  .pl-sheet.app-modal {
+    animation: pl-sheet-up 0.3s cubic-bezier(0.22, 0.9, 0.3, 1) both;
+  }
+  .pl-addbtn--pop {
+    animation: pl-pop 0.34s cubic-bezier(0.3, 1.4, 0.5, 1) both;
+  }
+  .pl-track--new {
+    animation: pl-flash 2.2s ease-out both;
+  }
+}
+/* Senza animazioni la canzone appena aggiunta si vede comunque. */
+@media (prefers-reduced-motion: reduce) {
+  .pl-track--new {
+    background: color-mix(in srgb, var(--pl-own) 16%, transparent);
+  }
+}
+.pl-track--new {
+  border-radius: 10px;
+}
+@keyframes pl-sheet-up {
+  from {
+    opacity: 0.4;
+    transform: translateY(48px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pl-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  60% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes pl-flash {
+  0%,
+  35% {
+    background: color-mix(in srgb, var(--pl-own) 22%, transparent);
+  }
+  100% {
+    background: transparent;
   }
 }
 @keyframes pl-rise {

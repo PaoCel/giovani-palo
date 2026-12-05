@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { AppModal } from "@/components/AppModal";
 import { MOMENTI, PLAYLIST } from "@/copy/momenti";
 import { fillCopy } from "@/copy/parole";
@@ -52,12 +52,16 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workingId, setWorkingId] = useState<string | null>(null);
+  const [justAdded, setJustAdded] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [artist, setArtist] = useState("");
   const [sending, setSending] = useState(false);
   const sequence = useRef(0);
   const mounted = useRef(true);
   const inputId = useId();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const stackRef = useRef<HTMLDivElement | null>(null);
+  const touchY = useRef<number | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -82,6 +86,8 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
       setResults((previous) =>
         nextPage === 0 ? response.results : [...previous, ...response.results],
       );
+      // Ricerca nuova: si riparte dal primo risultato, non da metà lista.
+      if (nextPage === 0) scrollBodyTop();
       setPage(response.page);
       setHasMore(response.hasMore);
       setSearched(true);
@@ -124,6 +130,26 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, mode]);
 
+  function scrollBodyTop() {
+    const body = stackRef.current?.closest(".app-modal__body");
+    if (body && body.scrollTop > 0) body.scrollTop = 0;
+  }
+
+  // Come nelle app native: trascinare la lista abbassa la tastiera, così i
+  // risultati si scorrono a tutta altezza. Un tocco breve (aggiungi, ascolta)
+  // non la chiude.
+  function onTouchStart(event: TouchEvent) {
+    touchY.current =
+      event.target === inputRef.current ? null : event.touches[0]?.clientY ?? null;
+  }
+  function onTouchMove(event: TouchEvent) {
+    const start = touchY.current;
+    const y = event.touches[0]?.clientY;
+    if (start === null || y === undefined || Math.abs(y - start) < 12) return;
+    touchY.current = null;
+    if (document.activeElement === inputRef.current) inputRef.current?.blur();
+  }
+
   async function add(result: SongSearchResult) {
     if (workingId) return;
     setWorkingId(result.trackId);
@@ -132,6 +158,7 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
     if (!mounted.current) return;
     setWorkingId(null);
     if (!outcome.ok) setError(outcome.error ?? PLAYLIST.spotifyNonRisponde);
+    else setJustAdded(result.trackId);
   }
 
   async function send() {
@@ -154,7 +181,12 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
       className={`pl-sheet pl-sheet--${theme}`}
       onClose={props.onClose}
     >
-      <div className="pl-sheet__stack">
+      <div
+        className="pl-sheet__stack"
+        ref={stackRef}
+        onTouchStart={mode === "search" ? onTouchStart : undefined}
+        onTouchMove={mode === "search" ? onTouchMove : undefined}
+      >
         {cap.label ? (
           <p className="pl-sheet__count" aria-live="polite">
             {fillCopy(PLAYLIST.quanteDelTetto, {
@@ -165,10 +197,11 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
         ) : null}
         {mode === "search" ? (
           <>
-            <label className="pl-search" htmlFor={inputId}>
+            <label className="pl-search pl-search--sticky" htmlFor={inputId}>
               <PlaylistIcon name="search" width={20} height={20} />
               <input
                 id={inputId}
+                ref={inputRef}
                 className="pl-search__input"
                 type="search"
                 inputMode="search"
@@ -181,6 +214,10 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
                 autoFocus
                 value={text}
                 onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  // "Cerca" sulla tastiera: la chiude e lascia i risultati.
+                  if (event.key === "Enter") event.currentTarget.blur();
+                }}
               />
             </label>
             {cap.reached ? (
@@ -245,7 +282,9 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
                       </a>
                       <button
                         type="button"
-                        className={`pl-addbtn${added ? " pl-addbtn--done" : ""}`}
+                        className={`pl-addbtn${added ? " pl-addbtn--done" : ""}${
+                          added && justAdded === result.trackId ? " pl-addbtn--pop" : ""
+                        }`}
                         disabled={disabled}
                         aria-label={
                           added

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 
 import { AppIcon } from "@/components/AppIcon";
 import { isTopLayer, keepTabInside, useInertBackground } from "@/hooks/useModalLayer";
+import { useVisualViewportBox } from "@/hooks/useVisualViewportBox";
 
 interface AppModalProps {
   title: string;
@@ -35,6 +36,7 @@ export function AppModal({
   // Id unico: due modali aperti insieme non condividono il titolo.
   const titleId = `${useId()}-title`;
   useInertBackground(backdropRef);
+  useVisualViewportBox(backdropRef);
 
   // All'apertura il focus va al dialogo (chi usa tastiera o lettore di schermo
   // parte dal titolo); alla chiusura torna al pulsante che l'ha aperto.

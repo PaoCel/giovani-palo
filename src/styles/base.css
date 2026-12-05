@@ -3676,6 +3676,19 @@ p.admin-person-fields__note {
   place-items: center;
 }
 
+/* Tastiera aperta (useVisualViewportBox): lo strato segue l'area visibile, il
+   foglio resta sopra la tastiera e il suo corpo scorre (prima la lista dei
+   risultati restava sotto la tastiera e non si muoveva). */
+.app-modal-backdrop[data-keyboard] {
+  top: var(--vv-top, 0px);
+  bottom: auto;
+  height: var(--vv-height, 100%);
+}
+
+.app-modal-backdrop[data-keyboard] .app-modal {
+  max-height: calc(var(--vv-height, 100dvh) - 0.75rem);
+}
+
 .app-modal:focus {
   outline: none;
 }

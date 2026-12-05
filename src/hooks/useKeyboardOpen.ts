@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 
+import { keyboardShrinksViewport } from "@/hooks/useVisualViewportBox";
+
 // Tastiera aperta (iOS e Android riducono il visual viewport, non il layout):
 // il piede con la CTA torna nel flusso, così non copre il campo attivo e non
 // resta a metà schermo sopra la tastiera.
@@ -14,7 +16,7 @@ export function useKeyboardOpen() {
     }
 
     const update = () =>
-      setOpen(viewport.scale <= 1.01 && window.innerHeight - viewport.height > 150);
+      setOpen(keyboardShrinksViewport(viewport, window.innerHeight));
 
     update();
     viewport.addEventListener("resize", update);
