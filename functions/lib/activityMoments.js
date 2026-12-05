@@ -12,12 +12,19 @@ const {
   onDocumentWritten,
   onDocumentDeleted,
 } = require("firebase-functions/v2/firestore");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { REGION } = require("./config");
 const { runTransactionWithRetry } = require("./transactionRetry");
+const { participantNameFromRegistration } = require("./recordNight");
+const { readPeopleRows, peopleFromRows } = require("./momentPeople");
+const playlistCore = require("./playlistCore");
+const playlistSync = require("./playlistSync");
+const playlistOps = require("./playlistMoments");
 const {
-  buildPeople,
-  participantNameFromRegistration,
-} = require("./recordNight");
+  SPOTIFY_CLIENT_SECRET,
+  SPOTIFY_TOKEN_KEY,
+  getSpotifyService,
+} = require("./spotifyClient");
 const {
   MAX_MOMENTS,
   MAX_CAPACITY,
@@ -89,6 +96,19 @@ function publicMoment(snap) {
         }
       : null,
     updatedAt: iso(m.updatedAt),
+    playlist:
+      m.type === "playlist"
+        ? {
+            maxPerPerson:
+              m.playlist?.maxPerPerson === undefined
+                ? playlistCore.DEFAULT_MAX_PER_PERSON
+                : m.playlist.maxPerPerson,
+            openToParticipants: m.playlist?.openToParticipants === true,
+            hasPlaylist: !!m.playlist?.spotifyPlaylistId,
+            syncState: m.playlist?.syncState || "ok",
+            syncError: m.playlist?.syncError || null,
+          }
+        : null,
   };
 }
 function ownEntry(snap) {
@@ -121,7 +141,8 @@ function momentConfiguration(fields, previous, now) {
   const closes = Timestamp.fromDate(
     new Date(fields.customWindow ? fields.closesAt : fields.startsAt),
   );
-  if (fields.type === "turni" && closes.toMillis() <= opens.toMillis())
+  const hasWindow = fields.type === "turni" || fields.type === "playlist";
+  if (hasWindow && closes.toMillis() <= opens.toMillis())
     throw new HttpsError(
       "invalid-argument",
       "La chiusura delle iscrizioni deve seguire l'apertura. Controlla l'orario o personalizza la finestra.",
@@ -136,17 +157,16 @@ function momentConfiguration(fields, previous, now) {
     startsAtTs: Timestamp.fromDate(new Date(fields.startsAt)),
     endsAtTs: Timestamp.fromDate(new Date(fields.endsAt)),
     audience: "registered",
-    participation:
-      fields.type === "turni"
-        ? {
-            opensAtTs: opens,
-            closesAtTs: closes,
-            maxPerPerson: 1,
-            moderation: "none",
-            showTitles: false,
-            customWindow: fields.customWindow,
-          }
-        : null,
+    participation: hasWindow
+      ? {
+          opensAtTs: opens,
+          closesAtTs: closes,
+          ...(fields.type === "turni"
+            ? { maxPerPerson: 1, moderation: "none", showTitles: false }
+            : {}),
+          customWindow: fields.customWindow,
+        }
+      : null,
     slots:
       fields.type === "turni"
         ? [
@@ -160,6 +180,18 @@ function momentConfiguration(fields, previous, now) {
         : [],
   };
 }
+// Playlist field of a saved moment: a new one starts empty; a saved one keeps
+// its Spotify state and only changes the cap (and the title on Spotify).
+function playlistFieldForSave(fields, previous) {
+  if (!previous?.playlist)
+    return playlistCore.initialPlaylistField(fields.maxPerPerson);
+  const pl = { ...previous.playlist, maxPerPerson: fields.maxPerPerson };
+  if (previous.title !== fields.title && pl.spotifyPlaylistId) {
+    pl.desiredRevision = (pl.desiredRevision || 0) + 1;
+    if (pl.syncState === "ok") pl.syncState = "pending";
+  }
+  return pl;
+}
 function assertRevision(moment, expectedRevision) {
   if (moment.revision !== expectedRevision)
     throw new HttpsError(
@@ -167,12 +199,41 @@ function assertRevision(moment, expectedRevision) {
       "Il momento è cambiato. Ricarica il programma prima di salvare.",
     );
 }
-function createMomentsAdminHandler({ db, clock = () => new Date() } = {}) {
+// Playlist assignment (dotted paths from playlistMoments) as a plain object.
+function withAssignment(playlist, assignment) {
+  const out = { ...playlist };
+  for (const [key, value] of Object.entries(assignment))
+    out[key.slice("playlist.".length)] = value;
+  return out;
+}
+function createMomentsAdminHandler({
+  db,
+  clock = () => new Date(),
+  spotify,
+} = {}) {
+  let ops = null;
   return async (request) => {
     const uid = authUid(request),
       input = parseMomentRequest(request.data, "admin");
     const firestore = db || getFirestore(),
       parent = activityRef(firestore, input);
+    const deps = { db: firestore, clock, spotify: spotify || getSpotifyService() };
+    if (input.playlist) {
+      ops = ops || playlistOps.createPlaylistAdmin(deps);
+      return ops({ uid, input });
+    }
+    // Publishing a playlist creates the private Spotify playlist first, outside
+    // the transaction (idempotent through creationRequestId + marker).
+    let created = null;
+    if (input.action === "publish") {
+      const before = await parent.collection("moments").doc(input.momentId).get();
+      if (before.exists && before.data().type === "playlist" && before.data().status === "draft")
+        created = await playlistOps.ensureSpotifyPlaylist(deps, {
+          uid,
+          stakeId: input.stakeId,
+          momentRef: before.ref,
+        });
+    }
     return runTransactionWithRetry(firestore, async (tx) => {
       await readCaller(tx, firestore, uid, input.stakeId, true);
       const activity = await tx.get(parent);
@@ -281,6 +342,9 @@ function createMomentsAdminHandler({ db, clock = () => new Date() } = {}) {
         }
         patch = {
           ...momentConfiguration(input.fields, previous, now),
+          ...(input.fields.type === "playlist"
+            ? { playlist: playlistFieldForSave(input.fields, previous) }
+            : {}),
           ...(previous
             ? {}
             : {
@@ -292,6 +356,7 @@ function createMomentsAdminHandler({ db, clock = () => new Date() } = {}) {
               }),
         };
       } else {
+        let playlistLeftovers = [];
         if (input.action === "delete" || input.action === "draft") {
           const entries = await tx.get(ref.collection("entries").limit(1));
           if (!entries.empty)
@@ -299,6 +364,21 @@ function createMomentsAdminHandler({ db, clock = () => new Date() } = {}) {
               "failed-precondition",
               "Ci sono partecipazioni da conservare. Puoi nascondere il momento.",
             );
+          if (previous.type === "playlist") {
+            const songs = await tx.get(ref.collection("songs").limit(1));
+            if (!songs.empty)
+              throw new HttpsError(
+                "failed-precondition",
+                "Ci sono partecipazioni da conservare. Puoi nascondere il momento.",
+              );
+            if (input.action === "delete") {
+              const managed = await tx.get(ref.collection("managedUris").limit(400));
+              playlistLeftovers = [
+                ...managed.docs.map((d) => d.ref),
+                ref.collection("syncLocks").doc("playlist"),
+              ];
+            }
+          }
         }
         if (input.action === "delete") {
           if (!["draft", "hidden"].includes(previous.status))
@@ -307,6 +387,7 @@ function createMomentsAdminHandler({ db, clock = () => new Date() } = {}) {
               "Nascondi il momento prima di eliminarlo.",
             );
           if (!deletion.exists) tx.create(deletionRef, { deletedAt: FieldValue.serverTimestamp() });
+          for (const leftover of playlistLeftovers) tx.delete(leftover);
           tx.delete(ref);
           return { deleted: true, moment: null };
         }
@@ -330,6 +411,27 @@ function createMomentsAdminHandler({ db, clock = () => new Date() } = {}) {
           status: target,
           ...(input.action === "publish" ? { visibleFromTs: timestamp } : {}),
         };
+        if (
+          previous.type === "playlist" &&
+          (input.action === "publish" || input.action === "show")
+        ) {
+          const pl = previous.playlist || {};
+          if (created)
+            patch.playlist = withAssignment(pl, playlistOps.playlistAssignment(previous, created));
+          else if (pl.spotifyPlaylistId)
+            // Showing again resumes the sync from where it stopped.
+            patch.playlist = {
+              ...pl,
+              desiredRevision: (pl.desiredRevision || 0) + 1,
+              syncState: pl.syncState === "ok" ? "pending" : pl.syncState,
+            };
+          else
+            throw new HttpsError(
+              "failed-precondition",
+              "Collega Spotify per pubblicarla.",
+              { reason: "spotify_not_connected" },
+            );
+        }
       }
       patch = {
         ...patch,
@@ -351,44 +453,15 @@ function createMomentsAdminHandler({ db, clock = () => new Date() } = {}) {
   };
 }
 async function readPeople(tx, parent, uid) {
-  const own = await tx.get(
-    parent.collection("registrations").doc(`user_${uid}`),
-  );
-  const children = await tx.get(
-    parent
-      .collection("registrations")
-      .where("parentUid", "==", uid)
-      .limit(MAX_PEOPLE + 1),
-  );
-  if (children.size > MAX_PEOPLE)
-    throw new HttpsError(
-      "resource-exhausted",
-      "Ci sono troppe iscrizioni associate a questo account. Contatta un admin.",
-    );
-  const rows = new Map();
-  for (const snap of [own, ...children.docs])
-    if (snap.exists && registrationOwnerUid(snap.id, snap.data()) === uid)
-      rows.set(snap.id, { id: snap.id, data: snap.data() });
-  if (rows.size > MAX_PEOPLE)
-    throw new HttpsError(
-      "resource-exhausted",
-      "Ci sono troppe iscrizioni associate a questo account. Contatta un admin.",
-    );
-  const people = buildPeople(
-    rows.get(`user_${uid}`) || null,
-    [...rows.values()].filter((row) => row.id !== `user_${uid}`),
-  );
-  return people.map((person) => ({
-    ...person,
-    eligible: isMomentRegistrationActive(rows.get(person.registrationId).data),
-  }));
+  return peopleFromRows(await readPeopleRows(tx, parent, uid), uid);
 }
 async function participantContext(tx, firestore, parent, uid, stakeId, now) {
   const profile = await readCaller(tx, firestore, uid, stakeId);
   const activity = await tx.get(parent);
   if (!activity.exists)
     throw new HttpsError("not-found", "Attività non trovata.");
-  const people = await readPeople(tx, parent, uid);
+  const rows = await readPeopleRows(tx, parent, uid);
+  const people = peopleFromRows(rows, uid);
   const canRead =
     visibleActivity(activity.data()) &&
     (people.some((person) => person.eligible) || isAdmin(profile, stakeId));
@@ -406,15 +479,38 @@ async function participantContext(tx, firestore, parent, uid, stakeId, now) {
     // Revalidate ownership from today's registration; copied ownerUids cannot
     // keep an old parent authorised after a reassignment or cancelled account.
     const allowedIds = new Set(people.map((person) => person.registrationId));
-    const entries = entrySnaps.docs
-      .filter((entry) => allowedIds.has(entry.id))
-      .map(ownEntry);
     const data = snap.data();
+    // Playlist entries have composite ids: ownership is the registrationId field.
+    const entries =
+      data.type === "playlist"
+        ? entrySnaps.docs
+            .filter((entry) => allowedIds.has(entry.data().registrationId))
+            .map(ownEntry)
+        : entrySnaps.docs
+            .filter((entry) => allowedIds.has(entry.id))
+            .map(ownEntry);
     const visible =
       canRead &&
       data.status === "published" &&
       data.visibleFromTs?.toMillis() <= now.getTime();
-    if (visible)
+    if (visible && data.type === "playlist") {
+      moments.push({
+        ...publicMoment(snap),
+        playlist: await playlistOps.participantPlaylistView(tx, {
+          db: firestore,
+          momentRef: snap.ref,
+          moment: data,
+          rows,
+          people,
+          uid,
+          profile,
+          now,
+        }),
+        restricted: false,
+        participationOpen: isParticipationOpen(data, now),
+        entries: [],
+      });
+    } else if (visible)
       moments.push({
         ...publicMoment(snap),
         restricted: false,
@@ -476,13 +572,26 @@ function updateTaken(tx, ref, moment, delta, newEntry = false) {
 function createMomentsParticipantHandler({
   db,
   clock = () => new Date(),
+  spotify,
+  searchLimiter,
 } = {}) {
+  let ops = null;
   return async (request) => {
     const uid = authUid(request),
       input = parseMomentRequest(request.data, "participant"),
       firestore = db || getFirestore(),
       parent = activityRef(firestore, input);
-    return runTransactionWithRetry(firestore, async (tx) => {
+    const deps = {
+      db: firestore,
+      clock,
+      spotify: spotify || getSpotifyService(),
+      searchLimiter,
+    };
+    if (input.playlist) {
+      ops = ops || playlistOps.createPlaylistParticipant(deps);
+      return ops({ uid, input });
+    }
+    const result = await runTransactionWithRetry(firestore, async (tx) => {
       const now = clock();
       if (input.action === "context")
         return participantContext(
@@ -597,6 +706,21 @@ function createMomentsParticipantHandler({
       else tx.create(entry.ref, patch);
       return { entry: ownEntry({ exists: true, data: () => patch }) };
     });
+    if (input.action === "context")
+      // Covers are fetched after the transaction: no HTTP inside a retryable tx.
+      await Promise.all(
+        result.moments
+          .filter((m) => m.type === "playlist" && m.playlist && !m.restricted)
+          .map((m) =>
+            playlistOps.attachCovers(
+              deps,
+              { stakeId: input.stakeId, playlistId: m.playlist.playlistId || null },
+              m.playlist.songs,
+              m.playlist.mine,
+            ),
+          ),
+      );
+    return result;
   };
 }
 
@@ -627,6 +751,16 @@ async function reconcileMomentRegistration(
       .limit(MAX_MOMENTS + 1)
       .get();
   for (const snap of moments.docs)
+    if (snap.data().type === "playlist")
+      await runTransactionWithRetry(db, (tx) =>
+        playlistOps.reconcilePlaylistRegistration(tx, db, {
+          parent,
+          momentRef: snap.ref,
+          registrationId,
+          clock,
+        }),
+      );
+    else
     await runTransactionWithRetry(db, async (tx) => {
       const [registration, moment, entry] = await tx.getAll(
         parent.collection("registrations").doc(registrationId),
@@ -737,6 +871,13 @@ async function cleanupMomentsForUser(db, auth, uid) {
       for (const entry of own) {
         const updated = await runTransactionWithRetry(db, async (tx) => {
           await assertDeletedMomentIdentity(db, auth, uid, tx);
+          if (entry.data().kind)
+            // Playlist entries (track, request, report): withdraw and fix supporters.
+            return playlistOps.cleanupPlaylistEntry(tx, {
+              entryRef: entry.ref,
+              uid,
+              now: new Date(),
+            });
           const [current, moment] = await tx.getAll(
             entry.ref,
             entry.ref.parent.parent,
@@ -776,8 +917,11 @@ async function cleanupDeletedMomentsActivity(db, ids) {
   // Each moment stays discoverable until its last child batch is removed.
   const moments = await parent.collection("moments").listDocuments();
   for (const moment of moments) {
+    // `songs`, `syncLocks`, `managedUris` belong to playlist moments. The
+    // Spotify playlist itself stays: it belongs to the connected account.
+    for (const name of ["entries", "songs", "syncLocks", "managedUris"])
     for (;;) {
-      const entries = await moment.collection("entries").limit(200).get();
+      const entries = await moment.collection(name).limit(200).get();
       if (entries.empty) break;
       const removed = await runTransactionWithRetry(db, async (tx) => {
         if ((await tx.get(parent)).exists) return false;
@@ -810,13 +954,52 @@ async function cleanupDeletedMomentsActivity(db, ids) {
   }
   return true;
 }
+const SPOTIFY_SECRETS = [SPOTIFY_CLIENT_SECRET, SPOTIFY_TOKEN_KEY];
 const momentsAdmin = onCall(
-  { region: REGION, timeoutSeconds: 60 },
+  { region: REGION, timeoutSeconds: 60, secrets: SPOTIFY_SECRETS },
   createMomentsAdminHandler(),
 );
 const momentsParticipant = onCall(
-  { region: REGION, timeoutSeconds: 60 },
+  { region: REGION, timeoutSeconds: 60, secrets: SPOTIFY_SECRETS },
   createMomentsParticipantHandler(),
+);
+// Aligns the Spotify playlist when the desired set changes. Duplicate or late
+// deliveries are harmless: the worker diffs against the remote state.
+const onPlaylistMomentChanged = onDocumentWritten(
+  {
+    region: REGION,
+    timeoutSeconds: 120,
+    secrets: SPOTIFY_SECRETS,
+    document: "stakes/{stakeId}/activities/{activityId}/moments/{momentId}",
+  },
+  async (event) => {
+    const after = event.data?.after.data();
+    if (!after || after.type !== "playlist") return;
+    const before = event.data?.before.data();
+    const changed =
+      before?.playlist?.desiredRevision !== after.playlist?.desiredRevision ||
+      before?.status !== after.status;
+    if (!changed || after.status !== "published") return;
+    await playlistSync.syncPlaylistMoment({
+      db: getFirestore(),
+      spotify: getSpotifyService(),
+      momentRef: event.data.after.ref,
+    });
+  },
+);
+const playlistSyncSweep = onSchedule(
+  {
+    schedule: "every 5 minutes",
+    region: REGION,
+    timeoutSeconds: 240,
+    secrets: SPOTIFY_SECRETS,
+  },
+  async () => {
+    await playlistSync.runScheduledPlaylistSync({
+      db: getFirestore(),
+      spotify: getSpotifyService(),
+    });
+  },
 );
 const onMomentRegistrationChanged = onDocumentWritten(
   {
@@ -855,6 +1038,8 @@ const onMomentsUserDeleted = onDocumentDeleted(
 module.exports = {
   momentsAdmin,
   momentsParticipant,
+  onPlaylistMomentChanged,
+  playlistSyncSweep,
   onMomentRegistrationChanged,
   onMomentsActivityDeleted,
   onMomentsUserDeleted,

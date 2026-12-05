@@ -1735,6 +1735,16 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      // Spotify connection of the stake (docs/PLAYLIST_SPOTIFY.md): encrypted
+      // refresh token and single-use OAuth states. Only the spotifyConnect
+      // callable (Admin SDK) reads or writes them; no client, admin included.
+      match /integrations/{integrationId} {
+        allow read, write: if false;
+        match /oauthStates/{stateId} {
+          allow read, write: if false;
+        }
+      }
+
       match /activities/{activityId} {
         allow get: if isStakeAdmin(stakeId)
           || isPublicActivityDoc(resource.data)
@@ -1925,6 +1935,17 @@ service cloud.firestore {
         match /moments/{momentId} {
           allow read, write: if false;
           match /entries/{entryId} {
+            allow read, write: if false;
+          }
+          // Playlist moment (docs/PLAYLIST_SPOTIFY.md): songs, sync lease and
+          // the tracks the app put on Spotify. Server only, staff included.
+          match /songs/{trackId} {
+            allow read, write: if false;
+          }
+          match /syncLocks/{lockId} {
+            allow read, write: if false;
+          }
+          match /managedUris/{trackId} {
             allow read, write: if false;
           }
         }
