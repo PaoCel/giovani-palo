@@ -201,6 +201,7 @@ async function buildParticipantView(reader, { momentRef, moment, allowedRegistra
         artists: d.data().artists,
         explicit: d.data().explicit === true,
         spotifyUrl: spotifyUrlOf(d.id),
+        durationMs: d.data().durationMs ?? null,
         supporters: d.data().supporters || 0,
         mine: mineBy.get(d.id) || [],
         reportedByMe: reported.has(d.id),
@@ -288,6 +289,7 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
       decisionPrevious: s.decisionPrevious || null,
       reproposed: s.reproposed === true,
       inPlaylist: s.inPlaylist === true,
+      durationMs: s.durationMs ?? null,
       supporters: s.supporters || 0,
       supporterList: supportersOf.get(d.id) || [],
       reportCount: s.reportCount || 0,
@@ -507,6 +509,41 @@ function createPlaylistAdmin(deps) {
       });
       const after = (await momentRef.get()).data();
       return { revision: after.revision, spotifyUrl: after.playlist?.spotifyUrl || null };
+    }
+
+    if (input.action === "searchSongs") {
+      // Admin search (match flow): same proxy, cache, pause and rate limit as the
+      // participants', but no enrollment and no age rule.
+      await readProfile(plainReader(db), db, uid, input.stakeId, true);
+      adminLimiter(uid);
+      let found;
+      try {
+        found = await guardedSpotify(deps, input.stakeId, () => spotify.searchTracks({ q: input.q, page: input.page }));
+      } catch (error) {
+        if (error?.name === "SpotifyError") throw unavailable();
+        throw error;
+      }
+      const songs = found.tracks.length ? await db.getAll(...found.tracks.map((t) => momentRef.collection("songs").doc(t.trackId))) : [];
+      return {
+        results: found.tracks.map((t, i) => {
+          const song = songs[i].exists ? songs[i].data() : null;
+          return {
+            trackId: t.trackId,
+            title: t.title,
+            artists: t.artists,
+            explicit: t.explicit,
+            spotifyUrl: t.spotifyUrl,
+            durationMs: t.durationMs ?? null,
+            cover: t.cover,
+            inPlaylist: core.isInPlaylist(song),
+            supporters: song ? song.supporters || 0 : 0,
+            needsReview: t.explicit || (!!song && ["pending", "rejected", "removed"].includes(song.decision)),
+            alreadyAdded: [],
+          };
+        }),
+        hasMore: found.hasMore,
+        page: input.page,
+      };
     }
 
     if (input.action === "setOpenToParticipants") {
@@ -1119,7 +1156,7 @@ function createPlaylistParticipant(deps) {
   return async function handleParticipant({ uid, input }) {
     const now = clock();
     if (input.action === "searchSongs") return searchSongs(uid, input, now);
-    if (input.action === "view") return { playlist: await view(uid, input, now) };
+    if (input.action === "covers") return { playlist: await view(uid, input, now) };
     let result;
     if (input.action === "proposeSong") result = await proposeSong(uid, input, now);
     else if (input.action === "requestSong") result = await requestSong(uid, input, now);

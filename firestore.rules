@@ -1954,7 +1954,13 @@ service cloud.firestore {
           match /receipts/{requestId} {
             allow read, write: if false;
           }
-          match /reports/{reportId} {
+          // Reports of the songs. NOT named `reports`: that collection group
+          // already belongs to the gallery.
+          match /songReports/{reportId} {
+            allow read, write: if false;
+          }
+          // Sync bookkeeping (`sync`) and the per-registration cap fences.
+          match /playlistState/{stateId} {
             allow read, write: if false;
           }
         }

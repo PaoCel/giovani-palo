@@ -41,6 +41,7 @@ const PLAYLIST_ADMIN_ACTIONS = [
   ...REQUEST_ADMIN_ACTIONS,
   "setOpenToParticipants",
   "recreatePlaylist",
+  "searchSongs",
 ];
 const PLAYLIST_PARTICIPANT_ACTIONS = [
   "searchSongs",
@@ -51,6 +52,7 @@ const PLAYLIST_PARTICIPANT_ACTIONS = [
   "undoPropose",
   "reportSong",
   "unreportSong",
+  "covers",
 ];
 
 function trackId(value) {
@@ -215,6 +217,7 @@ function parsePlaylistRequest(data, actor) {
   let extra = [];
   if (actor === "admin") {
     if (action === "manage") extra = [];
+    else if (action === "searchSongs") extra = ["q", "page"];
     else if (SONG_ADMIN_ACTIONS.includes(action))
       extra = ["trackId", "expectedRevision", "requestId"];
     else if (action === "matchRequest")
@@ -227,6 +230,7 @@ function parsePlaylistRequest(data, actor) {
       extra = ["expectedRevision", "requestId"];
   } else {
     if (action === "searchSongs") extra = ["q", "page"];
+    else if (action === "covers") extra = [];
     else if (["proposeSong", "reportSong", "unreportSong"].includes(action))
       extra = ["registrationId", "trackId", "requestId"];
     else if (action === "requestSong")
@@ -283,12 +287,6 @@ function initialPlaylistField(maxPerPerson) {
     creationRequestId: null,
     accountId: null,
     openToParticipants: false,
-    desiredRevision: 0,
-    syncedRevision: 0,
-    syncState: "ok",
-    syncError: null,
-    nextSyncAt: null,
-    syncedName: null,
   };
 }
 // The marker carries the creation id: a recreated playlist never matches the
