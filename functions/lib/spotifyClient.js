@@ -12,7 +12,7 @@ const DEFAULT_CLIENT_ID = "2640d69c80e645efae20e3d9f0cba856";
 const API_BASE = "https://api.spotify.com/v1";
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
 const AUTHORIZE_URL = "https://accounts.spotify.com/authorize";
-const TIMEOUT_MS = 8000;
+const TIMEOUT_MS = 10000;
 const SEARCH_CACHE_MS = 10 * 60 * 1000;
 const COVER_CACHE_MS = 10 * 60 * 1000;
 const DEFAULT_RETRY_AFTER_MS = 30 * 1000;
@@ -38,6 +38,7 @@ function reasonOf(body) {
 }
 function parseRetryAfter(headers) {
   const raw = headers?.get?.("retry-after");
+  if (raw === null || raw === undefined || raw === "") return DEFAULT_RETRY_AFTER_MS;
   const seconds = Number(raw);
   if (!Number.isFinite(seconds) || seconds < 0) return DEFAULT_RETRY_AFTER_MS;
   return Math.min(Math.ceil(seconds * 1000), MAX_RETRY_AFTER_MS);
@@ -260,7 +261,7 @@ function createSpotifyService({
     // Search with client credentials (not the admin's token). Cached per
     // normalized text and page for 10 minutes; equal in-flight calls coalesce.
     async searchTracks({ q, page }) {
-      const key = `${q.toLowerCase()}|${page}`;
+      const key = `IT|${q.toLowerCase()}|${page}`;
       const hit = searchCache.get(key);
       if (hit && hit.exp > now()) return hit.value;
       if (inflight.has(key)) return inflight.get(key);

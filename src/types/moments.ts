@@ -87,7 +87,9 @@ export interface MomentAdminRequest {
 export interface MomentRosterRow {
   registrationId: string;
   displayName: string;
-  status: "approved";
+  status: "approved" | "active";
+  /** Playlist moments: number of active proposals of this registration. */
+  proposals?: number;
 }
 
 export interface MomentParticipantRequest {
@@ -114,6 +116,7 @@ export type PlaylistSyncError =
   | "account_changed"
   | "too_many_songs"
   | "sync_failed";
+export type RequestState = "open" | "matched" | "dismissed";
 export type SongDecision = "auto" | "pending" | "approved" | "rejected" | "removed";
 
 /** Album image URLs as Spotify gives them (never stored; they expire). */
@@ -138,8 +141,8 @@ export interface PlaylistSong {
   supporters: number;
   /** registrationIds of the caller's people that added it. */
   mine: string[];
-  /** registrationIds of the caller's people that reported it. */
-  reportedByMe: string[];
+  /** The signed-in user reported it (reports are per user, not per person). */
+  reportedByMe: boolean;
   /** null only if Spotify could not be reached. */
   cover: SongCover | null;
 }
@@ -155,6 +158,10 @@ export interface PlaylistMyEntry {
   explicit: boolean;
   decision: SongDecision | null; // null for requests
   inPlaylist: boolean;
+  /** Requests only: "Da cercare" (open), "Trovata: <titolo>" (matched), "Non trovata" (dismissed). */
+  requestState: RequestState | null;
+  matchedTrackId: string | null;
+  matchedTitle: string | null;
   /** Entry revision: send it back as expectedRevision for undo*. */
   revision: number;
   spotifyUrl: string | null;
@@ -165,7 +172,7 @@ export interface PlaylistParticipantView {
   openToParticipants: boolean;
   /** Only when the admin opened the playlist to participants. */
   spotifyUrl: string | null;
-  /** false for under 14 (unknown age without children): use requestSong. */
+  /** false for under 14 or unknown birth date: only requestSong (always available to everyone). */
   canSearch: boolean;
   /** Spotify is behind (expired link, retry, blocked): "arriva appena Spotify torna". */
   syncDelayed: boolean;
@@ -194,6 +201,7 @@ export interface PlaylistEntryResult {
   trackId: string | null;
   revision: number;
   status: "active" | "withdrawn";
+  requestState: RequestState | null;
   decision: SongDecision | null;
   inPlaylist: boolean;
 }
@@ -204,8 +212,9 @@ export type PlaylistParticipantRequest =
   | (PlaylistBase & { action: "proposeSong"; registrationId: string; trackId: string; requestId: string })
   | (PlaylistBase & { action: "requestSong"; registrationId: string; title: string; artist: string; requestId: string })
   | (PlaylistBase & { action: "withdrawSong"; registrationId: string; entryId: string; requestId: string })
-  | (PlaylistBase & { action: "undoWithdraw" | "undoPropose"; registrationId: string; entryId: string; expectedRevision: number; requestId: string })
-  | (PlaylistBase & { action: "reportSong"; registrationId: string; trackId: string; requestId: string });
+  /** `undoOf` = the requestId of the action to undo (propose/request, or withdraw). */
+  | (PlaylistBase & { action: "undoWithdraw" | "undoPropose"; registrationId: string; undoOf: string; requestId: string })
+  | (PlaylistBase & { action: "reportSong" | "unreportSong"; registrationId: string; trackId: string; requestId: string });
 // Sent to momentsParticipant together with stakeId and activityId.
 
 export interface SearchSongsResponse {
@@ -219,7 +228,7 @@ export interface PlaylistMutationResponse {
   playlist: PlaylistParticipantView;
 }
 export interface ReportSongResponse {
-  reported: true;
+  reported: boolean;
   playlist: PlaylistParticipantView;
 }
 
@@ -247,6 +256,8 @@ export interface ManageRequest {
   displayName: string;
   title: string;
   artist: string;
+  requestState: RequestState;
+  matchedTrackId: string | null;
   revision: number;
   createdAt: string | null;
 }
@@ -289,7 +300,7 @@ export type PlaylistAdminRequest =
       requestId: string;
     })
   | (PlaylistBase & { action: "matchRequest"; entryId: string; trackId: string; expectedRevision: number; requestId: string })
-  | (PlaylistBase & { action: "dismissRequest"; entryId: string; expectedRevision: number; requestId: string })
+  | (PlaylistBase & { action: "unmatchRequest" | "dismissRequest" | "reopenRequest"; entryId: string; expectedRevision: number; requestId: string })
   | (PlaylistBase & { action: "setOpenToParticipants"; open: boolean; requestId: string })
   | (PlaylistBase & { action: "recreatePlaylist"; expectedRevision: number; requestId: string });
 export interface PlaylistManageResponse {
@@ -300,9 +311,18 @@ export interface PlaylistSongActionResponse {
   decision: SongDecision;
   revision: number;
   inPlaylist: boolean;
+  supporters: number;
+}
+export interface PlaylistRequestActionResponse {
+  entryId: string;
+  requestState: RequestState;
+  revision: number;
+  matchedTrackId: string | null;
 }
 // Inverse for the "Annulla" toast: approve<->backToPending, reject<->backToPending,
-// remove<->restore.
+// remove<->restore, matchRequest<->unmatchRequest, dismissRequest<->reopenRequest.
+// reject/remove withdraw the song's active entries (reason "moderated");
+// backToPending/restore bring them back.
 
 /** Error `details.reason` values the client maps to copy. */
 export type PlaylistErrorReason =
@@ -315,7 +335,10 @@ export type PlaylistErrorReason =
   | "too_many_requests"
   | "changed" // undo no longer possible
   | "decision_changed"
+  | "request_changed"
   | "request_closed"
+  | "connect_failed"
+  | "busy"
   | "spotify_not_connected"
   | "spotify_expired"
   | "no_playlist";

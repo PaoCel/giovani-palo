@@ -199,13 +199,6 @@ function assertRevision(moment, expectedRevision) {
       "Il momento è cambiato. Ricarica il programma prima di salvare.",
     );
 }
-// Playlist assignment (dotted paths from playlistMoments) as a plain object.
-function withAssignment(playlist, assignment) {
-  const out = { ...playlist };
-  for (const [key, value] of Object.entries(assignment))
-    out[key.slice("playlist.".length)] = value;
-  return out;
-}
 function createMomentsAdminHandler({
   db,
   clock = () => new Date(),
@@ -223,12 +216,12 @@ function createMomentsAdminHandler({
       return ops({ uid, input });
     }
     // Publishing a playlist creates the private Spotify playlist first, outside
-    // the transaction (idempotent through creationRequestId + marker).
-    let created = null;
+    // the transaction and under the sync lease (idempotent through
+    // creationRequestId + marker); the ids are saved on the moment there.
     if (input.action === "publish") {
       const before = await parent.collection("moments").doc(input.momentId).get();
       if (before.exists && before.data().type === "playlist" && before.data().status === "draft")
-        created = await playlistOps.ensureSpotifyPlaylist(deps, {
+        await playlistOps.ensureSpotifyPlaylist(deps, {
           uid,
           stakeId: input.stakeId,
           momentRef: before.ref,
@@ -259,6 +252,35 @@ function createMomentsAdminHandler({
       if (input.action === "roster") {
         if (!snap.exists)
           throw new HttpsError("not-found", "Momento non trovato.");
+        if (previous.type === "playlist") {
+          // Several entries per registration: one row per person with a count.
+          const docs = await tx.get(
+            ref.collection("entries").where("status", "==", "active").limit(MAX_CAPACITY * 5 + 1),
+          );
+          if (docs.size > MAX_CAPACITY * 5)
+            throw new HttpsError(
+              "failed-precondition",
+              "Gli iscritti devono essere controllati da un admin.",
+            );
+          const counts = new Map();
+          for (const d of docs.docs)
+            if (d.data().kind === "track" || d.data().kind === "request")
+              counts.set(d.data().registrationId, (counts.get(d.data().registrationId) || 0) + 1);
+          const ids = [...counts.keys()];
+          const regs = ids.length
+            ? await tx.getAll(...ids.map((id) => parent.collection("registrations").doc(id)))
+            : [];
+          return {
+            entries: ids.map((id, i) => ({
+              registrationId: id,
+              status: "active",
+              proposals: counts.get(id),
+              displayName: regs[i].exists
+                ? participantNameFromRegistration(regs[i].data())
+                : "Iscrizione non più disponibile",
+            })),
+          };
+        }
         const entries = await tx.get(
           ref
             .collection("entries")
@@ -416,9 +438,8 @@ function createMomentsAdminHandler({
           (input.action === "publish" || input.action === "show")
         ) {
           const pl = previous.playlist || {};
-          if (created)
-            patch.playlist = withAssignment(pl, playlistOps.playlistAssignment(previous, created));
-          else if (pl.spotifyPlaylistId)
+          // The Spotify playlist already exists (created under the lease).
+          if (pl.spotifyPlaylistId)
             // Showing again resumes the sync from where it stopped.
             patch.playlist = {
               ...pl,
@@ -470,6 +491,57 @@ async function participantContext(tx, firestore, parent, uid, stakeId, now) {
   );
   const moments = [];
   for (const snap of snapshots.docs) {
+    const data = snap.data();
+    const visible =
+      canRead &&
+      data.status === "published" &&
+      data.visibleFromTs?.toMillis() <= now.getTime();
+    if (data.type === "playlist") {
+      // Playlist entries have composite ids and many per registration: the
+      // view reads them in pages and keeps only the ones of today's people.
+      const view = await playlistOps.participantPlaylistView(tx, {
+        momentRef: snap.ref,
+        moment: data,
+        rows,
+        people,
+        uid,
+        profile,
+        now,
+        privateOnly: !visible,
+      });
+      if (visible)
+        moments.push({
+          ...publicMoment(snap),
+          playlistView: view,
+          restricted: false,
+          participationOpen: isParticipationOpen(data, now),
+          entries: [],
+        });
+      else if (view.mine.length)
+        // Hidden moment: the person keeps the private view of their proposals.
+        moments.push({
+          id: snap.id,
+          type: "playlist",
+          title: view.snapshot?.title || data.title,
+          startsAt: view.snapshot?.startsAt || data.startsAt,
+          endsAt: view.snapshot?.startsAt || data.startsAt,
+          status: "hidden",
+          restricted: true,
+          participationOpen: false,
+          description: "",
+          place: "",
+          capacity: null,
+          taken: 0,
+          hasEntries: true,
+          visibleFrom: null,
+          updatedAt: null,
+          participation: null,
+          revision: 0,
+          playlistView: view,
+          entries: [],
+        });
+      continue;
+    }
     const entrySnaps = await tx.get(
       snap.ref
         .collection("entries")
@@ -479,38 +551,10 @@ async function participantContext(tx, firestore, parent, uid, stakeId, now) {
     // Revalidate ownership from today's registration; copied ownerUids cannot
     // keep an old parent authorised after a reassignment or cancelled account.
     const allowedIds = new Set(people.map((person) => person.registrationId));
-    const data = snap.data();
-    // Playlist entries have composite ids: ownership is the registrationId field.
-    const entries =
-      data.type === "playlist"
-        ? entrySnaps.docs
-            .filter((entry) => allowedIds.has(entry.data().registrationId))
-            .map(ownEntry)
-        : entrySnaps.docs
-            .filter((entry) => allowedIds.has(entry.id))
-            .map(ownEntry);
-    const visible =
-      canRead &&
-      data.status === "published" &&
-      data.visibleFromTs?.toMillis() <= now.getTime();
-    if (visible && data.type === "playlist") {
-      moments.push({
-        ...publicMoment(snap),
-        playlist: await playlistOps.participantPlaylistView(tx, {
-          db: firestore,
-          momentRef: snap.ref,
-          moment: data,
-          rows,
-          people,
-          uid,
-          profile,
-          now,
-        }),
-        restricted: false,
-        participationOpen: isParticipationOpen(data, now),
-        entries: [],
-      });
-    } else if (visible)
+    const entries = entrySnaps.docs
+      .filter((entry) => allowedIds.has(entry.id))
+      .map(ownEntry);
+    if (visible)
       moments.push({
         ...publicMoment(snap),
         restricted: false,
@@ -710,13 +754,13 @@ function createMomentsParticipantHandler({
       // Covers are fetched after the transaction: no HTTP inside a retryable tx.
       await Promise.all(
         result.moments
-          .filter((m) => m.type === "playlist" && m.playlist && !m.restricted)
+          .filter((m) => m.type === "playlist" && m.playlistView)
           .map((m) =>
             playlistOps.attachCovers(
               deps,
-              { stakeId: input.stakeId, playlistId: m.playlist.playlistId || null },
-              m.playlist.songs,
-              m.playlist.mine,
+              { stakeId: input.stakeId, playlistId: m.playlistView.playlistId },
+              m.playlistView.songs,
+              m.playlistView.mine,
             ),
           ),
       );
@@ -903,6 +947,20 @@ async function cleanupMomentsForUser(db, auth, uid) {
       cursor = entries.docs[entries.docs.length - 1];
       if (entries.size < 200) break;
     }
+    // Reports of a playlist moment carry the reporter's uid: remove them too.
+    const reports = await db.collectionGroup("reports").where("uid", "==", uid).limit(500).get();
+    for (const report of reports.docs)
+      if (/^stakes\/[^/]+\/activities\/[^/]+\/moments\/[^/]+\/reports\/[^/]+$/.test(report.ref.path)) {
+        const moment = report.ref.parent.parent;
+        await runTransactionWithRetry(db, async (tx) => {
+          const [r, m, song] = await tx.getAll(report.ref, moment, moment.collection("songs").doc(report.data().trackId));
+          if (!r.exists) return;
+          tx.delete(r.ref);
+          if (song.exists)
+            tx.update(song.ref, { reportCount: Math.max(0, (song.data().reportCount || 0) - 1) });
+        });
+        changed++;
+      }
     return { changed };
   } catch (error) {
     if (["account_exists", "profile_exists"].includes(error.code))
@@ -919,7 +977,7 @@ async function cleanupDeletedMomentsActivity(db, ids) {
   for (const moment of moments) {
     // `songs`, `syncLocks`, `managedUris` belong to playlist moments. The
     // Spotify playlist itself stays: it belongs to the connected account.
-    for (const name of ["entries", "songs", "syncLocks", "managedUris"])
+    for (const name of ["entries", "songs", "syncLocks", "managedUris", "syncOps", "receipts", "reports"])
     for (;;) {
       const entries = await moment.collection(name).limit(200).get();
       if (entries.empty) break;

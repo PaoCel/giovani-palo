@@ -4,11 +4,13 @@
 const { HttpsError } = require("firebase-functions/v2/https");
 const { createHash } = require("node:crypto");
 const { assertExactKeys, pathId, cleanLine } = require("./recordNight");
+const { isAtLeastAge } = require("./adultAge");
 
 const DEFAULT_MAX_PER_PERSON = 5;
 const MAX_MAX_PER_PERSON = 50;
 const MIN_SEARCH_AGE = 14;
 const MAX_ACTIVE_REQUESTS = 30;
+const MAX_REQUESTS_PER_HOUR_UNCAPPED = 10;
 const MAX_PLAYLIST_SONGS = 1000;
 const SEARCH_MIN_LENGTH = 2;
 const SEARCH_MAX_LENGTH = 80;
@@ -27,11 +29,16 @@ const SONG_ADMIN_ACTIONS = [
   "remove",
   "restore",
 ];
+const REQUEST_ADMIN_ACTIONS = [
+  "matchRequest",
+  "unmatchRequest",
+  "dismissRequest",
+  "reopenRequest",
+];
 const PLAYLIST_ADMIN_ACTIONS = [
   "manage",
   ...SONG_ADMIN_ACTIONS,
-  "matchRequest",
-  "dismissRequest",
+  ...REQUEST_ADMIN_ACTIONS,
   "setOpenToParticipants",
   "recreatePlaylist",
 ];
@@ -43,6 +50,7 @@ const PLAYLIST_PARTICIPANT_ACTIONS = [
   "undoWithdraw",
   "undoPropose",
   "reportSong",
+  "unreportSong",
 ];
 
 function trackId(value) {
@@ -53,8 +61,8 @@ function trackId(value) {
 function entryId(registrationId, track) {
   return `${registrationId}__${track}`;
 }
-function reportEntryId(registrationId, track) {
-  return `${registrationId}__rep_${track}`;
+function reportId(track, uid) {
+  return `${track}__${uid}`;
 }
 // Deterministic: a retry with the same requestId lands on the same document.
 function requestEntryId(registrationId, requestId) {
@@ -75,32 +83,12 @@ function capReached(used, max) {
   return max !== null && max !== undefined && used >= max;
 }
 
-function ageInYears(birthDate, now) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(
-    typeof birthDate === "string" ? birthDate : "",
-  );
-  if (!m) return null;
-  const y = Number(m[1]),
-    mo = Number(m[2]),
-    d = Number(m[3]);
-  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-  let age = now.getUTCFullYear() - y;
-  if (
-    now.getUTCMonth() + 1 < mo ||
-    (now.getUTCMonth() + 1 === mo && now.getUTCDate() < d)
-  )
-    age -= 1;
-  return age >= 0 ? age : null;
-}
-// Search is for users aged 14+ (Spotify policy III.8). The age is the signed-in
-// user's: profile birthDate, else own registration birthDate. With no date at
-// all only an account that manages child registrations (a parent) may search.
-function canSearchSongs({ profile, ownRegistration, managesChildren, now }) {
-  const age =
-    ageInYears(profile?.birthDate, now) ??
-    ageInYears(ownRegistration?.birthDate, now);
-  if (age !== null) return age >= MIN_SEARCH_AGE;
-  return managesChildren === true;
+// Search and proposals by track are for users aged 14+ (Spotify policy III.8).
+// The age is the ACTING user's: profile birthDate, else own registration
+// birthDate. A missing or invalid date counts as under 14: a parent account
+// with no date uses the free-text request instead.
+function canSearchSongs({ profile, ownRegistration, now }) {
+  return isAtLeastAge(profile?.birthDate ?? ownRegistration?.birthDate, MIN_SEARCH_AGE, now);
 }
 
 // New proposal on a song (existing doc or null). Re-proposing a removed or
@@ -231,7 +219,7 @@ function parsePlaylistRequest(data, actor) {
       extra = ["trackId", "expectedRevision", "requestId"];
     else if (action === "matchRequest")
       extra = ["entryId", "trackId", "expectedRevision", "requestId"];
-    else if (action === "dismissRequest")
+    else if (REQUEST_ADMIN_ACTIONS.includes(action))
       extra = ["entryId", "expectedRevision", "requestId"];
     else if (action === "setOpenToParticipants")
       extra = ["open", "requestId"];
@@ -239,14 +227,14 @@ function parsePlaylistRequest(data, actor) {
       extra = ["expectedRevision", "requestId"];
   } else {
     if (action === "searchSongs") extra = ["q", "page"];
-    else if (action === "proposeSong" || action === "reportSong")
+    else if (["proposeSong", "reportSong", "unreportSong"].includes(action))
       extra = ["registrationId", "trackId", "requestId"];
     else if (action === "requestSong")
       extra = ["registrationId", "title", "artist", "requestId"];
     else if (action === "withdrawSong")
       extra = ["registrationId", "entryId", "requestId"];
     else if (action === "undoWithdraw" || action === "undoPropose")
-      extra = ["registrationId", "entryId", "expectedRevision", "requestId"];
+      extra = ["registrationId", "undoOf", "requestId"];
   }
   assertExactKeys(data, [...base, ...extra], "Richiesta");
   const out = {
@@ -261,6 +249,7 @@ function parsePlaylistRequest(data, actor) {
     out.requestId = pathId(data.requestId, "Richiesta");
   if (extra.includes("trackId")) out.trackId = trackId(data.trackId);
   if (extra.includes("entryId")) out.entryId = pathId(data.entryId, "Proposta");
+  if (extra.includes("undoOf")) out.undoOf = pathId(data.undoOf, "Richiesta");
   if (extra.includes("expectedRevision"))
     out.expectedRevision = revisionOrNull(data.expectedRevision);
   if (extra.includes("title"))
@@ -279,12 +268,7 @@ function parsePlaylistRequest(data, actor) {
       throw new HttpsError("invalid-argument", "Valore non valido.");
     out.open = data.open;
   }
-  if (
-    (actor === "admin" && extra.includes("expectedRevision")) ||
-    (actor === "participant" &&
-      (action === "undoWithdraw" || action === "undoPropose")) ||
-    ["recreatePlaylist"].includes(action)
-  ) {
+  if (actor === "admin" && extra.includes("expectedRevision")) {
     if (out.expectedRevision === undefined || out.expectedRevision === null)
       throw new HttpsError("invalid-argument", "Revisione non valida.");
   }
@@ -335,6 +319,8 @@ module.exports = {
   MAX_MAX_PER_PERSON,
   MIN_SEARCH_AGE,
   MAX_ACTIVE_REQUESTS,
+  MAX_REQUESTS_PER_HOUR_UNCAPPED,
+  REQUEST_ADMIN_ACTIONS,
   MAX_PLAYLIST_SONGS,
   REQUIRED_SCOPES,
   DECISIONS,
@@ -343,12 +329,11 @@ module.exports = {
   PLAYLIST_PARTICIPANT_ACTIONS,
   trackId,
   entryId,
-  reportEntryId,
+  reportId,
   requestEntryId,
   isInPlaylist,
   countsTowardCap,
   capReached,
-  ageInYears,
   canSearchSongs,
   proposalOutcome,
   adminTransition,

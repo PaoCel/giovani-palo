@@ -1948,6 +1948,15 @@ service cloud.firestore {
           match /managedUris/{trackId} {
             allow read, write: if false;
           }
+          match /syncOps/{opId} {
+            allow read, write: if false;
+          }
+          match /receipts/{requestId} {
+            allow read, write: if false;
+          }
+          match /reports/{reportId} {
+            allow read, write: if false;
+          }
         }
         // Minimal server receipt: a late create cannot resurrect a deleted ID.
         match /momentDeletions/{momentId} {

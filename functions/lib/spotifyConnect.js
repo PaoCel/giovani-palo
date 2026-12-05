@@ -91,11 +91,11 @@ async function assertAdmin(tx, db, uid, stakeId) {
     throw new HttpsError("permission-denied", "Solo un admin del palo può collegare Spotify.");
   return snap.data();
 }
+// The state is already consumed when the code is exchanged: any failure here
+// means "start again"; nothing half-connected is ever saved.
 const mapSpotifyFailure = (error) => {
   if (error?.name !== "SpotifyError") throw error;
-  if (error.kind === "invalid_grant" || error.kind === "bad_request")
-    throw new HttpsError("failed-precondition", "Il collegamento con Spotify non è riuscito. Riprova.", { reason: "spotify_code_invalid" });
-  throw new HttpsError("unavailable", "Spotify non risponde, riprova tra poco.", { reason: "spotify-unavailable" });
+  throw new HttpsError("failed-precondition", "Collegamento non riuscito, riprova.", { reason: "connect_failed" });
 };
 
 function createSpotifyConnectHandler({
