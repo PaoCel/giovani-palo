@@ -8,7 +8,7 @@ import { createHarness } from "./helpers/playlistHarness.mjs";
 
 const h = createHarness("plexist");
 const { fake, db, tid } = h;
-let ADMIN, TEEN, TEEN2;
+let ADMIN, TEEN, TEEN2, TEEN3;
 const integRef = () => db.doc(`stakes/${h.stakeId}/integrations/spotify`);
 const rid = () => h.requestId();
 let plSeq = 0;
@@ -20,6 +20,7 @@ before(async () => {
   ADMIN = await h.actor("admin", { role: "admin" });
   TEEN = await h.actor("teen", { birthDate: "2012-05-05" });
   TEEN2 = await h.actor("teen2", { birthDate: "2011-03-03" });
+  TEEN3 = await h.actor("teen3", { birthDate: "2010-06-06" });
   for (let n = 1; n <= 40; n += 1) fake.addTrack(n);
 });
 beforeEach(async () => {
@@ -64,8 +65,8 @@ const withdraw = (who, a, m, reg, trackId) =>
   h.participate(who, a.id, { action: "withdrawSong", momentId: m.id, registrationId: reg, entryId: `${reg}__${trackId}`, requestId: rid() });
 const ctxMoment = async (who, a, m) => (await h.participate(who, a.id, { action: "context" })).moments.find((x) => x.id === m.id);
 const manageOf = async (a, m) => (await h.admin(ADMIN, a.id, { action: "manage", momentId: m.id })).manage;
-// FORMA DA CONFERMARE: la lista dei brani remoti nella vista dei ragazzi è `playlist.songs`
-// della risposta di `covers` (il contesto non chiama Spotify).
+// La lista dei brani remoti nella vista dei ragazzi è `playlist.songs` della risposta
+// di `covers` (il contesto non chiama Spotify).
 const kidsSongs = async (who, a, m) => (await h.participate(who, a.id, { action: "covers", momentId: m.id })).playlist.songs;
 const sameSet = (actual, expected) => assert.deepEqual([...actual].sort(), [...expected].sort());
 
@@ -154,7 +155,7 @@ test("3. sync su playlist esistente: aggiunge le proposte, non rinomina, non toc
   const updates = fake.count("updatePlaylist");
   await h.propose(TEEN, a, m, reg, tid(1));
   const already = await h.propose(TEEN, a, m, reg, tid(10)); // c'era già
-  assert.equal(already.alreadyInPlaylist, true); // FORMA DA CONFERMARE: campo al primo livello della risposta
+  assert.equal(already.alreadyInPlaylist, true);
   fake.externalAdd(pid, tid(12)); // aggiunto da un collaboratore col link
   const r = await h.runSync(a, m);
   assert.equal(r.state, "ok");
@@ -186,7 +187,7 @@ test("4. tetto: l'esenzione vale solo per i brani messi col link; quelli messi d
   await h.propose(TEEN, a, m, reg, tid(1));
   await h.propose(TEEN, a, m, reg, tid(2));
   const seeded = await h.propose(TEEN, a, m, reg, tid(10));
-  assert.equal(seeded.alreadyInPlaylist, true); // FORMA DA CONFERMARE: campo al primo livello della risposta
+  assert.equal(seeded.alreadyInPlaylist, true);
   assert.equal((await h.entry(a, m, `${reg}__${tid(10)}`)).capExempt, true);
   assert.ok(!(await h.entry(a, m, `${reg}__${tid(1)}`)).capExempt);
   assert.equal((await h.song(a, m, tid(10))).supporters, 1, "il sostenitore viene contato");
@@ -201,7 +202,7 @@ test("E. A propone un brano dal sito (paga), B propone lo stesso: B consuma il t
   const reg2 = regs[TEEN2.uid];
   await h.propose(TEEN, a, m, reg, tid(5));
   const second = await h.propose(TEEN2, a, m, reg2, tid(5));
-  assert.ok(!second.alreadyInPlaylist); // FORMA DA CONFERMARE: campo al primo livello della risposta
+  assert.ok(!second.alreadyInPlaylist);
   assert.ok(!(await h.entry(a, m, `${reg2}__${tid(5)}`)).capExempt);
   assert.equal((await h.song(a, m, tid(5))).supporters, 2);
   assert.equal((await ctxMoment(TEEN2, a, m)).playlistView.usage[0].used, 1);
@@ -228,7 +229,7 @@ test("5. vista dei ragazzi: tutta la playlist di Spotify, nell'ordine di Spotify
   // vista Gestisci dopo la sync: i brani del link sono fromLink, quello dell'app no
   assert.equal((await h.runSync(a, m)).state, "ok");
   const manage = await manageOf(a, m);
-  const byId = new Map(manage.songs.map((s) => [s.trackId, s])); // FORMA DA CONFERMARE: i brani remoti stanno in manage.songs
+  const byId = new Map(manage.songs.map((s) => [s.trackId, s]));
   for (const id of [tid(10), tid(11), tid(12)]) assert.equal(byId.get(id)?.fromLink, true, `fromLink su ${id}`);
   assert.ok(byId.get(tid(1)), "la proposta dell'app c'è");
   assert.ok(!byId.get(tid(1)).fromLink, "quella dell'app non è fromLink");
@@ -362,7 +363,7 @@ test("B. cache remota vecchia: dopo un ritiro la riproposta entro il TTL consuma
   assert.equal((await h.runSync(a, m)).state, "ok");
   assert.ok(!(await kidsSongs(TEEN, a, m)).some((s) => s.trackId === tid(1)), "subito dopo il ritiro non compare");
   const again = await h.propose(TEEN, a, m, reg, tid(1)); // entro 10 minuti
-  assert.ok(!again.alreadyInPlaylist); // FORMA DA CONFERMARE
+  assert.ok(!again.alreadyInPlaylist);
   assert.ok(!(await h.entry(a, m, `${reg}__${tid(1)}`)).capExempt);
   assert.equal((await ctxMoment(TEEN, a, m)).playlistView.usage[0].used, 1);
   await h.denied(h.propose(TEEN, a, m, reg, tid(2)), "resource-exhausted", "cap_reached");
@@ -432,4 +433,110 @@ test("G. Gestisci: toSync è 0 dopo una sync riuscita anche con la cache remota 
   assert.equal((await h.runSync(a, m)).state, "ok");
   const view = await manageOf(a, m); // entro il TTL
   assert.equal(view.sync.toSync, 0);
+});
+
+const reconcile = (a, reg) => h.lib.reconcileMomentRegistration(db, { stakeId: h.stakeId, activityId: a.id, registrationId: reg }, h.clock);
+
+test("H. brano del link votato solo da 3 esenti: Gestisci lo mostra in playlist con i nomi, la vista ragazzi con il conteggio", async () => {
+  const { a, m, reg, regs, pid } = await setupExisting({ trackIds: [tid(10)], who: [TEEN, TEEN2, TEEN3] });
+  for (const [who, r] of [[TEEN, reg], [TEEN2, regs[TEEN2.uid]], [TEEN3, regs[TEEN3.uid]]]) await h.propose(who, a, m, r, tid(10));
+  await h.propose(TEEN, a, m, reg, tid(1));
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  const song = (await manageOf(a, m)).songs.find((s) => s.trackId === tid(10));
+  assert.equal(song.inPlaylist, true);
+  assert.equal(song.fromLink, true);
+  assert.equal(song.supporters, 3);
+  assert.equal(song.supporterList.length, 3);
+  assert.ok(song.supporterList.every((x) => x.displayName));
+  const rows = await kidsSongs(TEEN, a, m);
+  assert.equal(rows.find((s) => s.trackId === tid(10)).supporters, 3, "stesso campo delle altre righe");
+  assert.equal(rows.find((s) => s.trackId === tid(1)).supporters, 1);
+  assert.ok(fake.remote(pid).includes(tid(10)));
+});
+
+test("I. tre proposeSong in parallelo sullo stesso brano del link: tutte esenti, usage.used resta 0", async () => {
+  const { a, m, reg, regs } = await setupExisting({ maxPerPerson: 1, trackIds: [tid(10)], who: [TEEN, TEEN2, TEEN3] });
+  const who = [[TEEN, reg], [TEEN2, regs[TEEN2.uid]], [TEEN3, regs[TEEN3.uid]]];
+  const results = await Promise.all(who.map(([u, r]) => h.propose(u, a, m, r, tid(10))));
+  for (const res of results) assert.equal(res.alreadyInPlaylist, true);
+  for (const [u, r] of who) {
+    assert.equal((await h.entry(a, m, `${r}__${tid(10)}`)).capExempt, true);
+    assert.equal((await ctxMoment(u, a, m)).playlistView.usage[0].used, 0);
+  }
+  assert.equal((await h.song(a, m, tid(10))).supporters, 3);
+  // il posto è ancora libero per un brano nuovo
+  await h.propose(TEEN, a, m, reg, tid(1));
+});
+
+test("J. documento senza payingSupporters (momento created): moderazione, ritiro e riconciliatore restano coerenti", async () => {
+  h.setTime(h.NOW.toISOString());
+  const a = await h.activity();
+  const m = await h.playlistMoment(a, { maxPerPerson: null });
+  const reg = await h.enroll(a, TEEN);
+  const reg2 = await h.enroll(a, TEEN2);
+  const pid = (await h.momentData(a, m)).playlist.spotifyPlaylistId;
+  const { FieldValue } = h.require("firebase-admin/firestore");
+  const songRef = a.moment(m.id).collection("songs").doc(tid(1));
+  const legacy = () => songRef.update({ payingSupporters: FieldValue.delete() });
+  const expectSong = async (n, inPl, step) => {
+    const s = await h.song(a, m, tid(1));
+    assert.equal(s.supporters, n, `${step}: supporters`);
+    assert.equal(s.payingSupporters, n, `${step}: payingSupporters`);
+    assert.equal(s.inPlaylist, inPl, `${step}: inPlaylist`);
+  };
+  await h.propose(TEEN, a, m, reg, tid(1));
+  await h.propose(TEEN2, a, m, reg2, tid(1));
+  await expectSong(2, true, "partenza");
+  // un brano `auto` non si rifiuta: Rimuovi e Ripristina (reject vale solo per `pending`)
+  await legacy();
+  await h.moderate(a, m, "remove", tid(1));
+  await expectSong(0, false, "remove");
+  await h.moderate(a, m, "restore", tid(1));
+  await expectSong(2, true, "restore");
+  await legacy();
+  await withdraw(TEEN, a, m, reg, tid(1));
+  await expectSong(1, true, "withdraw di uno");
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.ok(fake.remote(pid).includes(tid(1)), "finché c'è un sostenitore resta in playlist");
+  await legacy();
+  await a.ref.collection("registrations").doc(reg2).update({ registrationStatus: "cancelled" });
+  await reconcile(a, reg2);
+  await expectSong(0, false, "iscrizione disattivata");
+  await h.runSync(a, m);
+  assert.ok(!fake.remote(pid).includes(tid(1)));
+  await legacy();
+  await a.ref.collection("registrations").doc(reg2).update({ registrationStatus: "confirmed" });
+  await reconcile(a, reg2);
+  await expectSong(1, true, "iscrizione riattivata");
+});
+
+test("K. la sync toglie un brano e poi fallisce: la vista ragazzi con cache calda non lo mostra più", async () => {
+  const { a, m, reg, pid } = await setupExisting({ trackIds: [tid(10)] });
+  await h.propose(TEEN, a, m, reg, tid(1));
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.ok((await kidsSongs(TEEN, a, m)).some((s) => s.trackId === tid(1)), "cache calda con il brano");
+  await withdraw(TEEN, a, m, reg, tid(1));
+  await h.propose(TEEN, a, m, reg, tid(3));
+  fake.fail("addItems", new h.SpotifyError("unavailable")); // la remove è già andata
+  const r = await h.runSync(a, m);
+  assert.equal(r.state, "retry");
+  assert.ok(!fake.remote(pid).includes(tid(1)), "la remove è andata a buon fine");
+  const ids = (await kidsSongs(TEEN, a, m)).map((s) => s.trackId);
+  assert.ok(!ids.includes(tid(1)), "tolto dalla vista");
+});
+
+test("L. undoWithdraw di una entry esente su un brano tolto dal link: resta esente e la sync non lo aggiunge", async () => {
+  const { a, m, reg, pid } = await setupExisting({ maxPerPerson: 1, trackIds: [tid(10)] });
+  await h.propose(TEEN, a, m, reg, tid(10));
+  const wid = rid();
+  await h.participate(TEEN, a.id, { action: "withdrawSong", momentId: m.id, registrationId: reg, entryId: `${reg}__${tid(10)}`, requestId: wid });
+  fake.externalRemove(pid, tid(10));
+  h.setTime(new Date(h.NOW.getTime() + 11 * 60 * 1000).toISOString());
+  const back = await h.participate(TEEN, a.id, { action: "undoWithdraw", momentId: m.id, registrationId: reg, undoOf: wid, requestId: rid() });
+  assert.equal(back.entry.status, "active");
+  const entry = await h.entry(a, m, `${reg}__${tid(10)}`);
+  assert.equal(entry.capExempt, true, "resta esente");
+  assert.equal((await ctxMoment(TEEN, a, m)).playlistView.usage[0].used, 0);
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.ok(!fake.remote(pid).includes(tid(10)), "nessuna aggiunta su Spotify");
 });
