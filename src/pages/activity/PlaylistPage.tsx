@@ -552,9 +552,14 @@ function PlaylistContent({
     songs.map((song) => ({ ...song, cover: coverOf(song.trackId, song.cover) })),
   );
   const count = songs.length;
+  // Momento nascosto: il server manda solo le proposte della persona, non
+  // l'elenco; conteggio ed "elenco vuoto" sarebbero falsi.
+  const restricted = Boolean(moment?.restricted);
   const meta = [
     activityTitle,
-    count === 0
+    restricted
+      ? null
+      : count === 0
       ? PLAYLIST.cardNessunaCanzone
       : count === 1
         ? PLAYLIST.unaCanzone
@@ -688,7 +693,7 @@ function PlaylistContent({
           ) : null}
         </div>
 
-        {songs.length === 0 ? (
+        {restricted ? null : songs.length === 0 ? (
           <p className="pl-note pl-note--page">{PLAYLIST.elencoVuoto}</p>
         ) : (
           <ol className="pl-tracks">

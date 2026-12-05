@@ -141,6 +141,8 @@ test("link e copertine: solo indirizzi di Spotify, costruiti dall'id", () => {
   assert.equal(isSpotifyAuthorizeUrl("http://127.0.0.1:8790/authorize"), false);
   assert.equal(isSpotifyAuthorizeUrl("http://127.0.0.1:8790/authorize", true), true);
   assert.equal(isSpotifyAuthorizeUrl("http://localhost:8790/authorize", true), false);
+  assert.equal(isSpotifyAuthorizeUrl("https://user:pw@accounts.spotify.com/authorize"), false);
+  assert.equal(safeCoverUrl("https://user:pw@i.scdn.co/image/x"), null);
 });
 
 test("mosaico: quattro album diversi, altrimenti la prima copertina da sola", () => {

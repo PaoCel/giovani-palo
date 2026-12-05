@@ -407,10 +407,26 @@ review diventano test (crash controllati, concorrenza, cambio account).
   la ricreazione usa la `requestId` come id di creazione (idempotente, ritrovata
   dal marcatore). Le canzoni non ancora note passano dal limite di 15 al minuto.
 - **Dopo un collegamento riuscito** (stesso account dopo uno scollegamento,
-  oppure conferma di un account diverso) il server sveglia subito i momenti
-  playlist del palo: alza `desiredRevision` e rende dovuto `nextSyncAt` sul
-  documento di stato (solo `update`), così parte il trigger senza aspettare lo
-  sweep. Se la playlist è di un altro account ne crea una nuova sul nuovo; la
-  vecchia non si tocca. Un momento bloccato per motivi diversi da
-  `account_changed` resta bloccato. Best effort: un errore qui finisce nel log,
-  il collegamento resta salvato e lo sweep fa da rete (collaudo 2026-12-05).
+  oppure conferma di un account diverso) il trigger `onSpotifyConnected` sul
+  documento `integrations/spotify` (parte solo se lo stato è `connected` e
+  l'`epoch` è cambiato) sveglia i momenti playlist del palo: alza
+  `desiredRevision` e rende dovuto `nextSyncAt` sul documento di stato (solo
+  `update`), così parte la sync senza aspettare lo sweep. La callable risponde
+  prima: il riallineamento non pesa sul tempo del collegamento. Se la playlist
+  è di un altro account ne crea una nuova sul nuovo; la vecchia non si tocca.
+  Si sbloccano solo i momenti fermi per `account_changed` o `spotify_forbidden`.
+  Best effort: un errore finisce nel log e lo sweep fa da rete; se la
+  ricreazione fallisce, la gestione mostra il banner e "Crea nuova playlist"
+  anche per `account_changed` (per `spotify_forbidden` invita a ricollegare).
+- **Ricreazione idempotente anche dal client:** "Crea nuova playlist" riusa la
+  stessa `requestId` finché l'esito è incerto; `expectedRevision` è
+  `momentRevision` della vista di gestione.
+- **Momento nascosto con proposte proprie:** la card resta nel programma con
+  "Proposte chiuse" e "Apri la playlist"; la pagina mostra solo "Le tue
+  proposte" (niente conteggi né elenco, che il server non manda).
+- **Intenzioni del client** (requestId riusata su esito incerto): scadono dopo
+  10 minuti e si chiudono quando un'azione opposta riesce o un refresh mostra
+  l'esito; una mutazione scarta i refresh partiti prima.
+- **`finish`** restituisce `returnTo` (quello di `start`): serve quando il
+  browser che torna da Spotify non ha più il ritorno in sessionStorage.
+  (Review indipendente e collaudo, 2026-12-05.)

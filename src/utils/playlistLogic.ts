@@ -131,6 +131,7 @@ export function safeCoverUrl(
   if (!url) return null;
   try {
     const parsed = new URL(url);
+    if (parsed.username || parsed.password) return null;
     if (parsed.protocol === "https:" && SPOTIFY_IMAGE_HOSTS.test(parsed.hostname))
       return url;
     // QA against the emulators: the fake Spotify serves covers on loopback.
@@ -400,6 +401,7 @@ export function writeSpotifyReturn(
 export function isSpotifyAuthorizeUrl(url: string, allowLoopback = false) {
   try {
     const parsed = new URL(url);
+    if (parsed.username || parsed.password) return false;
     if (parsed.protocol === "https:" && parsed.hostname === "accounts.spotify.com")
       return true;
     // QA against the emulators: the fake Spotify authorizes on loopback.
