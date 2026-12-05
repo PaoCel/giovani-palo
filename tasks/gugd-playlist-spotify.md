@@ -1,7 +1,7 @@
 ---
 id: gugd-playlist-spotify
 title: Playlist Spotify come momento dell'attività (gran galà)
-status: in-progress
+status: needs-paolo
 impact: 2
 urgency: 3
 effort: L
@@ -12,13 +12,13 @@ opened: 2026-12-05
 started_at: 2026-12-05
 touched: 2026-12-05
 due: 2027-01-10
-blocked_by: []
-branch: task/gugd-playlist-spotify
-worktree: /Users/paolocelestini/Developer/giovani-palo/.claude/worktrees/gugd-playlist-spotify
+blocked_by: ["decisione: Paolo collega Spotify con Claudio e prova la playlist"]
+branch:
+worktree:
 session: f1234309-9864-4298-b6ad-5db07637877a
-stopped_at: "Review indipendente (PASS WITH CONCERNS) sistemata, 279 test emulatori e collaudo browser verdi; branch unito in main (33c05cb), niente deploy"
-next: "Conferma di Paolo: secret SPOTIFY_TOKEN_KEY, redirect URI https://gugditalia.it/admin/spotify nella dashboard Spotify, deploy rules+indici → functions → hosting (sw v52); poi Collega Spotify con Claudio"
-verified: "collaudo browser 390 px con emulatori e finto Spotify, 2026-12-05; non ancora con Spotify vero né Safari iOS"
+stopped_at: "In produzione il 2026-12-05: secret SPOTIFY_TOKEN_KEY, rules e indici, 11 functions, hosting sw v52 con privacy aggiornata"
+next: "Paolo con Claudio: Collega Spotify dall'editor attività, playlist di prova, poi quella del galà; poi Safari su iPhone"
+verified: "collaudo browser 390 px con emulatori e finto Spotify; deploy verificato (rules live = main, override indici, callable 401 strutturato, sw v52 e privacy live), 2026-12-05; non ancora con Spotify vero né Safari iOS"
 links: ["docs/PLAYLIST_SPOTIFY.md", "docs/PROGRAMMA_A_MOMENTI.md"]
 done_at:
 ---
@@ -36,10 +36,7 @@ Paolo, 5 dicembre: i ragazzi propongono canzoni per il gran galà cercandole su 
 
 ## Da fare
 
-- conferma di Paolo: creare il secret `SPOTIFY_TOKEN_KEY` (32 byte casuali);
-- deploy con conferma: rules e indici (override collection group su `playlistState.nextSyncAt` e `songReports.uid`) → functions (`playlistAdmin`, `playlistParticipant`, `spotifyConnect`, `onPlaylistMomentChanged`, `playlistSyncSweep`, `momentsAdmin`, `momentsParticipant` e le cleanup) → hosting con bump del service worker;
 - "Collega Spotify" con Claudio, playlist di prova, poi quella del galà;
-- pagina privacy: Spotify fra i servizi usati per la ricerca dei brani;
 - Safari su iPhone: pagina playlist e ricerca.
 
 ## Verificato
@@ -57,3 +54,5 @@ Paolo, 5 dicembre: i ragazzi propongono canzoni per il gran galà cercandole su 
 Dopo la review (2026-12-05): trigger `onSpotifyConnected` provato nell'emulatore (cambio account, playlist ricreata con 12 brani dopo la risposta), momento nascosto con card e "Le tue proposte" per chi ha proposto; 279/279 emulatori, 2006 test client (0 falliti), build ok.
 
 Non ancora provato: Spotify vero, Safari iOS, il ritentativo dopo backoff (nell'emulatore lo sweep pianificato non gira; coperto dai test).
+
+Produzione, 2026-12-05 (copia isolata di `d8a82da`): secret `SPOTIFY_TOKEN_KEY` versione 1; rules e indici (ruleset live uguale a `main`, override `playlistState.nextSyncAt` e `songReports.uid` presenti); 11 functions per nome (`playlistAdmin`, `playlistParticipant`, `spotifyConnect`, `onSpotifyConnected`, `onPlaylistMomentChanged`, `playlistSyncSweep`, `momentsAdmin`, `momentsParticipant`, `onMomentRegistrationChanged`, `onMomentsActivityDeleted`, `onMomentsUserDeleted`), callable senza login a 401 strutturato; hosting con service worker v52 e bundle servito uguale alla build, privacy con Spotify visibile su gugditalia.it/privacy.
