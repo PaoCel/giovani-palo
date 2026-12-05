@@ -41,6 +41,15 @@ Sostituisce, per il tipo `playlist`, la riga di
   non conservate oltre il necessario (gli URL scadono). Clausola III.8:
   niente prodotti rivolti a bambini, blocco per chi si sa essere bambino
   (da qui la soglia dei 14 anni, età del consenso digitale in Italia).
+- **Marchio** (design guidelines Spotify): logo completo (icona + scritta)
+  ufficiale, SVG in `src/assets/spotify/` scaricati da developer.spotify.com il
+  2026-12-05, mai ridisegnato; verde solo su bianco o nero, altrimenti nero su
+  chiaro e bianco su scuro; almeno 70 px il logo completo, 21 px l'icona;
+  spazio libero metà altezza dell'icona. Link: "Ascolta su Spotify".
+- **Copertine**: obbligatorie ovunque mostriamo una canzone (ricerca, elenco,
+  gestione), come le dà Spotify, mai ritagliate né coperte da testo o marchi,
+  angoli 4 px (8 px su schermi grandi). Al posto di una copertina mancante
+  (richiesta scritta a mano) un segnaposto nostro, non un'immagine finta.
 - Quota per account sviluppatore: `429` con `Retry-After` (rate limit) oppure
   `reason: QUOTA_EXCEEDED` (quota), da trattare in modo diverso.
 
@@ -145,7 +154,9 @@ Adattamenti al codice esistente, in scope:
   `decision: pending` se nuova. Stessa `requestId` ⇒ stessa risposta, nessun
   secondo +1.
 - `requestSong({momentId, registrationId, title, artist, requestId})`: per chi
-  ha meno di 14 anni; conta nel tetto; va in "Richieste da cercare".
+  ha meno di 14 anni, e per tutti come ripiego **sempre disponibile** ("Non la
+  trovi? Scrivila tu"): canzone non trovata, Spotify giù, quota esaurita o
+  Spotify non collegato. Conta nel tetto; va in "Richieste da cercare".
 - `withdrawSong` / `undoWithdraw` / `undoPropose` (con la `revision` letta;
   se nel frattempo è cambiata: "Non si può più annullare: è cambiata nel
   frattempo"), `reportSong` (una volta per iscrizione, `reportCount + 1`).
@@ -264,7 +275,7 @@ implementati oggi (bozza, pubblicato, nascosto), più: proposte chiuse
 | Versioni diverse (live, remix) | brani diversi: il dirigente può rimuovere il doppione |
 | Tetto raggiunto | messaggio del tetto, "Aggiungi" spento |
 | Chiusura passata mentre cerca | "Le proposte sono chiuse" |
-| Spotify lento o giù | "Spotify non risponde, riprova tra poco", testo nel campo |
+| Spotify lento o giù, o canzone non trovata | "Spotify non risponde, riprova tra poco" / "Nessun risultato", testo nel campo e **sempre** "Non la trovi? Scrivila tu": titolo e cantante, la cerca un dirigente |
 | Iscrizione annullata e poi riattivata | proposte ritirate d'ufficio e ripristinate, anche oltre il tetto |
 | Dirigente approva o rimuove per sbaglio | toast "Annulla", poi "Riporta in attesa" / "Ripristina" |
 | Collega l'account sbagliato | conferma "Sostituisci" / "Annulla" prima di cambiare |
