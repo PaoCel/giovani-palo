@@ -16,10 +16,10 @@ blocked_by: ["decisione: Paolo collega la playlist del galà e fa la prova"]
 branch:
 worktree:
 session: f1234309-9864-4298-b6ad-5db07637877a
-stopped_at: "Playlist esistente in produzione il 2026-12-05: 11 functions e hosting sw v53 da 1e9752c, callable a 401 strutturato, bundle live uguale alla build"
-next: "Paolo: editor di Gran Gala 2027 → Una che hai già → link della playlist di Claudio, pubblica, prova una proposta nuova e una già presente (anche da iPhone Safari), poi condivide"
+stopped_at: "Skeleton di programma e playlist e contatore publishedMoments su main (cfef235), testati (2006 client, 307 emulatore, build, QA browser 390 px); da deployare in prod"
+next: "Con conferma di Paolo: functions momentsAdmin e spotifyConnect, backfill publishedMoments --apply, hosting sw v54"
 verified: "collaudo browser 390 px con emulatori e finto Spotify; deploy verificato (rules live = main, override indici, callable 401 strutturato, sw v52 e privacy live), 2026-12-05; non ancora con Spotify vero né Safari iOS"
-links: ["docs/PLAYLIST_SPOTIFY.md", "docs/PROGRAMMA_A_MOMENTI.md"]
+links: [docs/PLAYLIST_SPOTIFY.md, docs/PROGRAMMA_A_MOMENTI.md]
 done_at:
 ---
 
