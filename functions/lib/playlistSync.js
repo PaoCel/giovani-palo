@@ -57,6 +57,33 @@ function bumpDesired(tx, momentRef, stateSnap, now) {
     { merge: true },
   );
 }
+// After a Spotify (re)connection: asks the existing sync trigger to run now
+// instead of waiting for the sweep. Bumping `desiredRevision` is what fires
+// `onPlaylistMomentChanged`; a due `nextSyncAt` makes the worker skip the
+// backoff of a `retry` and keeps the sweep as the safety net. Update only
+// (never set/merge: a deleted state doc must stay deleted). Returns:
+//  - "recreate": the playlist belongs to another account, the caller creates a
+//    new one (that write fires the trigger itself);
+//  - "kicked" / "skipped" otherwise. `blocked` for reasons that have nothing to
+//    do with the connection (missing playlist, too many songs) stays blocked.
+async function wakeMomentSync(db, momentRef, accountId, clock = () => new Date()) {
+  return runTransactionWithRetry(db, async (tx) => {
+    const [moment, snap] = await tx.getAll(momentRef, stateRefOf(momentRef));
+    if (!moment.exists || moment.data().type !== "playlist" || !snap.exists) return "skipped";
+    const pl = moment.data().playlist || {};
+    if (!pl.spotifyPlaylistId) return "skipped";
+    if (pl.accountId && pl.accountId !== accountId) return "recreate";
+    const st = snap.data();
+    if (st.syncState === "blocked" && st.syncError !== "account_changed") return "skipped";
+    tx.update(stateRefOf(momentRef), {
+      desiredRevision: (st.desiredRevision || 0) + 1,
+      syncState: "pending",
+      syncError: null,
+      nextSyncAt: Timestamp.fromDate(clock()),
+    });
+    return "kicked";
+  });
+}
 // Serialisation point of the cap: one document per registration, read and
 // written by every transaction that adds an active proposal for it. The moment
 // document is never written by participants.
@@ -420,6 +447,7 @@ async function tryAccessToken({ db, spotify, stakeId, clock = () => new Date() }
 module.exports = {
   StaleWorker,
   bumpDesired,
+  wakeMomentSync,
   fenceRegistration,
   stateRefOf,
   fenceRefOf,

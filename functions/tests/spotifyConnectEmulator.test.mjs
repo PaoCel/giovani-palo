@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHarness } from "./helpers/playlistHarness.mjs";
 
 const h = createHarness("plconn");
-const { fake, db, Timestamp } = h;
+const { fake, db, tid, Timestamp } = h;
 let ADMIN, ADMIN2, TEEN;
 const ref = () => db.doc(`stakes/${h.stakeId}/integrations/spotify`);
 before(async () => {
@@ -12,6 +12,7 @@ before(async () => {
   ADMIN = await h.actor("admin", { role: "admin" });
   ADMIN2 = await h.actor("admin2", { role: "admin" });
   TEEN = await h.actor("teen", { birthDate: "2012-05-05" });
+  for (let n = 1; n <= 3; n += 1) fake.addTrack(n);
 });
 beforeEach(async () => {
   h.setTime(h.NOW.toISOString());
@@ -131,4 +132,68 @@ test("scadenza: dal quinto mese avviso, dal sesto data di fine", async () => {
 test("status senza integrazione: none", async () => {
   const view = (await h.connect(ADMIN, { action: "status" })).connection;
   assert.deepEqual([view.status, view.accountName, view.candidate], ["none", null, null]);
+});
+
+// The sync trigger fires on a desiredRevision change; here the worker is called
+// directly (not forced, like the trigger) and the sweep is never run.
+async function playlistWithSong() {
+  await h.seedConnection();
+  h.makeHandlers();
+  const a = await h.activity();
+  const m = await h.playlistMoment(a, { maxPerPerson: null });
+  const reg = await h.enroll(a, TEEN);
+  await h.propose(TEEN, a, m, reg, tid(1));
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  return { a, m, reg, pid: (await h.momentData(a, m)).playlist.spotifyPlaylistId };
+}
+const runLikeTrigger = (a, m) => h.sync.syncPlaylistMoment({ db, spotify: fake, momentRef: a.moment(m.id), clock: h.clock });
+test("confirmCandidate con account diverso: la playlist si ricrea e la sync parte senza sweep", async () => {
+  const { a, m, pid } = await playlistWithSong();
+  const before = await h.stateData(a, m);
+  fake.account = { id: "acct-2", displayName: "Altro account" };
+  assert.equal((await finish(await start())).result, "candidate");
+  assert.equal((await h.momentData(a, m)).playlist.spotifyPlaylistId, pid, "finché non conferma, nulla cambia");
+  await h.connect(ADMIN, { action: "confirmCandidate" });
+  const moment = await h.momentData(a, m);
+  assert.notEqual(moment.playlist.spotifyPlaylistId, pid, "playlist nuova");
+  assert.equal(moment.playlist.accountId, "acct-2");
+  const state = await h.stateData(a, m);
+  assert.ok(state.desiredRevision > before.desiredRevision, "il trigger vede una revisione nuova");
+  assert.equal(state.syncState, "pending");
+  assert.ok(state.nextSyncAt.toMillis() <= h.clock().getTime());
+  assert.equal((await runLikeTrigger(a, m)).state, "ok");
+  assert.deepEqual(fake.remote(moment.playlist.spotifyPlaylistId), [tid(1)]);
+  assert.deepEqual(fake.remote(pid), [tid(1)], "la vecchia playlist non viene toccata");
+});
+test("stesso account dopo disconnect: le canzoni in sospeso arrivano senza sweep", async () => {
+  const { a, m, reg, pid } = await playlistWithSong();
+  await h.connect(ADMIN, { action: "disconnect" });
+  await h.propose(TEEN, a, m, reg, tid(2));
+  const waiting = await h.runSync(a, m);
+  assert.deepEqual([waiting.state, waiting.error], ["retry", "spotify_not_connected"]);
+  assert.deepEqual(fake.remote(pid), [tid(1)]);
+  const before = await h.stateData(a, m);
+  assert.ok(before.nextSyncAt.toMillis() > h.clock().getTime(), "in attesa del backoff");
+  assert.equal((await finish(await start())).result, "connected");
+  const state = await h.stateData(a, m);
+  assert.ok(state.desiredRevision > before.desiredRevision);
+  assert.ok(state.nextSyncAt.toMillis() <= h.clock().getTime());
+  assert.equal((await runLikeTrigger(a, m)).state, "ok");
+  assert.deepEqual(fake.remote(pid).sort(), [tid(1), tid(2)]);
+});
+test("collegamento: un momento bloccato per altro motivo resta bloccato, un errore nel risveglio non rompe la callable", async () => {
+  const { a, m } = await playlistWithSong();
+  await a.moment(m.id).collection("playlistState").doc("sync").update({ syncState: "blocked", syncError: "playlist_missing", nextSyncAt: null });
+  const before = await h.stateData(a, m);
+  assert.equal((await finish(await start())).result, "connected");
+  const state = await h.stateData(a, m);
+  assert.deepEqual([state.syncState, state.syncError, state.desiredRevision], ["blocked", "playlist_missing", before.desiredRevision]);
+  // a failing wake-up (here: the activities listing) never fails the connection
+  const original = db.collection;
+  db.collection = (path, ...rest) => { throw new Error("boom"); };
+  try {
+    assert.equal((await finish(await start())).result, "connected");
+  } finally {
+    db.collection = original;
+  }
 });

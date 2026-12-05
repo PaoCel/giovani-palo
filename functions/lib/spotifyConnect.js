@@ -3,6 +3,7 @@
 // documents are closed to every client by the rules.
 const { getFirestore, Timestamp, FieldValue } = require("firebase-admin/firestore");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
+const logger = require("firebase-functions/logger");
 const { randomBytes } = require("node:crypto");
 const { REGION, getAppPublicUrl } = require("./config");
 const { runTransactionWithRetry } = require("./transactionRetry");
@@ -98,6 +99,34 @@ const mapSpotifyFailure = (error) => {
   throw new HttpsError("failed-precondition", "Collegamento non riuscito, riprova.", { reason: "connect_failed" });
 };
 
+// After a successful connection the stake's playlist moments are re-aligned at
+// once (the existing sync trigger does the work) instead of waiting up to 5
+// minutes for the sweep. Best effort: the connection is already saved, a
+// failure here is only logged and the sweep stays the safety net.
+async function wakePlaylistMoments({ db, spotify, clock, uid, stakeId, accountId }) {
+  try {
+    const sync = require("./playlistSync");
+    // Lazy: playlistMoments requires this module.
+    const { ensureSpotifyPlaylist } = require("./playlistMoments");
+    const activities = await db.collection(`stakes/${stakeId}/activities`).select().get();
+    for (const activity of activities.docs) {
+      const moments = await activity.ref.collection("moments").where("type", "==", "playlist").get();
+      for (const moment of moments.docs) {
+        try {
+          const outcome = await sync.wakeMomentSync(db, moment.ref, accountId, clock);
+          // A playlist of the previous account is never touched: a new one is
+          // created on the new account (it re-arms the sync state itself).
+          if (outcome === "recreate") await ensureSpotifyPlaylist({ db, spotify, clock }, { uid, stakeId, momentRef: moment.ref });
+        } catch (error) {
+          logger.warn("spotifyConnect: wake failed for a moment", { stakeId, momentId: moment.id, code: error?.code || error?.name });
+        }
+      }
+    }
+  } catch (error) {
+    logger.warn("spotifyConnect: wake failed", { stakeId, code: error?.code || error?.name });
+  }
+}
+
 function createSpotifyConnectHandler({
   db,
   clock = () => new Date(),
@@ -181,7 +210,7 @@ function createSpotifyConnectHandler({
         throw new HttpsError("failed-precondition", "Spotify non ha concesso tutti i permessi richiesti. Riprova e accettali tutti.", { reason: "missing_scopes" });
       const refreshTokenEnc = service.encryptRefreshToken(token.refreshToken, input.stakeId);
       const account = { accountId: me.id, accountName: me.displayName, scopes: token.scopes };
-      return runTransactionWithRetry(firestore, async (tx) => {
+      const out = await runTransactionWithRetry(firestore, async (tx) => {
         await assertAdmin(tx, firestore, uid, input.stakeId);
         const integ = await tx.get(ref);
         const data = integ.exists ? integ.data() : null;
@@ -217,9 +246,13 @@ function createSpotifyConnectHandler({
           candidate: { accountName: me.displayName },
         };
       });
+      if (out.result === "connected")
+        await wakePlaylistMoments({ db: firestore, spotify: service, clock, uid, stakeId: input.stakeId, accountId: me.id });
+      return out;
     }
 
-    return runTransactionWithRetry(firestore, async (tx) => {
+    let confirmedAccountId = null;
+    const out = await runTransactionWithRetry(firestore, async (tx) => {
       await assertAdmin(tx, firestore, uid, input.stakeId);
       const snap = await tx.get(ref);
       if (!snap.exists)
@@ -247,6 +280,7 @@ function createSpotifyConnectHandler({
           updatedAt: timestamp,
         };
         tx.update(ref, patch);
+        confirmedAccountId = c.accountId;
         return { connection: connectionView({ ...data, ...patch }, now) };
       }
       // disconnect: running workers stop at their next epoch check.
@@ -260,6 +294,9 @@ function createSpotifyConnectHandler({
       tx.update(ref, patch);
       return { connection: connectionView({ ...data, status: "disconnected", epoch: patch.epoch, candidate: null }, now) };
     });
+    if (input.action === "confirmCandidate")
+      await wakePlaylistMoments({ db: firestore, spotify: service, clock, uid, stakeId: input.stakeId, accountId: confirmedAccountId });
+    return out;
   };
 }
 

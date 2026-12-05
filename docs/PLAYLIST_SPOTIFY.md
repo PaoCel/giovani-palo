@@ -406,3 +406,11 @@ review diventano test (crash controllati, concorrenza, cambio account).
 - **Creazione e ricreazione** controllano i permessi prima di lease e Spotify;
   la ricreazione usa la `requestId` come id di creazione (idempotente, ritrovata
   dal marcatore). Le canzoni non ancora note passano dal limite di 15 al minuto.
+- **Dopo un collegamento riuscito** (stesso account dopo uno scollegamento,
+  oppure conferma di un account diverso) il server sveglia subito i momenti
+  playlist del palo: alza `desiredRevision` e rende dovuto `nextSyncAt` sul
+  documento di stato (solo `update`), così parte il trigger senza aspettare lo
+  sweep. Se la playlist è di un altro account ne crea una nuova sul nuovo; la
+  vecchia non si tocca. Un momento bloccato per motivi diversi da
+  `account_changed` resta bloccato. Best effort: un errore qui finisce nel log,
+  il collegamento resta salvato e lo sweep fa da rete (collaudo 2026-12-05).
