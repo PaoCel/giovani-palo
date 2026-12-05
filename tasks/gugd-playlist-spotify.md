@@ -1,7 +1,7 @@
 ---
 id: gugd-playlist-spotify
 title: Playlist Spotify come momento dell'attività (gran galà)
-status: ready
+status: in-progress
 impact: 2
 urgency: 3
 effort: L
@@ -9,13 +9,13 @@ delivery: deploy
 surface: [web, functions, rules]
 source: paolo
 opened: 2026-12-05
-started_at:
+started_at: 2026-12-05
 touched: 2026-12-05
 due: 2027-01-10
 blocked_by: []
-branch:
-worktree:
-session:
+branch: task/gugd-playlist-spotify
+worktree: /Users/paolocelestini/Developer/giovani-palo/.claude/worktrees/gugd-playlist-spotify
+session: f1234309-9864-4298-b6ad-5db07637877a
 stopped_at: "Spec v1 e mockup v1 (10 schermate in .claude/mockups/playlist-spotify/); review Codex BLOCKED: 12 punti (sync idempotente, stati moderazione, ripristini e tetto, OAuth, spam/429, ownership); policy Spotify III.8 sui minori da decidere"
 next: "Paolo decide minori/policy, contenuti non espliciti e privata; poi spec v2 con fix Codex, mockup v2 (attribuzione Spotify, link per brano, Segnala, Rifiutate, Per chi?), seconda review"
 verified: ""
