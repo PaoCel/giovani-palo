@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AppModal } from "@/components/AppModal";
 import { MOMENTI, PLAYLIST } from "@/copy/momenti";
 import { fillCopy } from "@/copy/parole";
@@ -28,7 +28,11 @@ export interface SearchSheetProps {
   theme: PlaylistTheme;
   canSearch: boolean;
   cap: CapState;
-  /** Resolves true when the song was added: the sheet closes. */
+  /** Brani già proposti dalla persona: lo stato "Aggiunta" segue la vista. */
+  myTrackIds: ReadonlySet<string>;
+  /** Avviso con Annulla, dentro il foglio (la pagina sotto è inerte). */
+  toast: ReactNode;
+  /** The sheet stays open: friends add several songs in a row. */
   onPropose: (result: SongSearchResult) => Promise<{ ok: boolean; error?: string }>;
   onRequest: (title: string, artist: string) => Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
@@ -194,9 +198,9 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
             {results.length ? (
               <ul className="pl-results">
                 {results.map((result) => {
-                  const added = result.alreadyAdded.includes(
-                    props.registrationId,
-                  );
+                  const added =
+                    props.myTrackIds.has(result.trackId) ||
+                    result.alreadyAdded.includes(props.registrationId);
                   const disabled =
                     added || cap.reached || workingId !== null;
                   return (
@@ -346,6 +350,7 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
           </form>
         )}
       </div>
+      {props.toast}
     </AppModal>
   );
 }

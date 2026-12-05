@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppModal } from "@/components/AppModal";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
+import { PlaylistIcon } from "@/components/playlist/PlaylistIcons";
 import { SongCover } from "@/components/playlist/SongCover";
-import { SpotifyAttribution } from "@/components/playlist/SpotifyMark";
+import { SpotifyAttribution, SpotifyIcon } from "@/components/playlist/SpotifyMark";
 import { UndoToast, type UndoToastState } from "@/components/playlist/UndoToast";
 import { MOMENTI, PLAYLIST } from "@/copy/momenti";
 import { fillCopy } from "@/copy/parole";
@@ -14,6 +15,7 @@ import type {
   ActivityMoment,
   ManageRequest,
   ManageSong,
+  SongSearchResult,
   PlaylistManageView,
   SpotifyConnection,
 } from "@/types/moments";
@@ -21,11 +23,11 @@ import { getAdminActionError } from "@/utils/adminErrors";
 import { formatDateTime } from "@/utils/formatters";
 import {
   artistsLine,
+  errorReason,
+  trackUrl,
   inverseSongAction,
   isSpotifyAuthorizeUrl,
-  parseSpotifyTrackId,
   safePlaylistUrl,
-  spotifySearchUrl,
   writeSpotifyReturn,
   type SongAdminAction,
 } from "@/utils/playlistLogic";
@@ -705,6 +707,9 @@ export function PlaylistManageModal({
       </div>
       {match ? (
         <MatchSheet
+          stakeId={stakeId}
+          activityId={activityId}
+          momentId={moment.id}
           request={match}
           busy={busy}
           onCancel={() => setMatch(null)}
@@ -715,68 +720,147 @@ export function PlaylistManageModal({
   );
 }
 
-/** "Cerca su Spotify": si cerca sul sito, si incolla il link del brano giusto. */
+/** "Cerca su Spotify": ricerca in app (solo admin), scegliere un risultato collega la richiesta. */
 function MatchSheet({
+  stakeId,
+  activityId,
+  momentId,
   request,
   busy,
   onCancel,
   onMatch,
 }: {
+  stakeId: string;
+  activityId: string;
+  momentId: string;
   request: ManageRequest;
   busy: boolean;
   onCancel: () => void;
   onMatch: (trackId: string) => void;
 }) {
-  const [link, setLink] = useState("");
-  const trackId = parseSpotifyTrackId(link);
+  const [text, setText] = useState(`${request.title} ${request.artist}`.trim());
+  const [results, setResults] = useState<SongSearchResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const sequence = useRef(0);
+  useEffect(() => {
+    const query = text.trim();
+    if (query.length < 2) {
+      sequence.current++;
+      setResults([]);
+      setSearched(false);
+      setLoading(false);
+      return;
+    }
+    const mine = ++sequence.current;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await playlistService.adminSearch(
+          stakeId,
+          activityId,
+          momentId,
+          query,
+        );
+        if (mine !== sequence.current) return;
+        setResults(response.results);
+        setSearched(true);
+      } catch (failure) {
+        if (mine !== sequence.current) return;
+        setError(
+          errorReason(failure) === "spotify-unavailable"
+            ? PLAYLIST.spotifyNonRisponde
+            : getAdminActionError(failure, PLAYLIST.spotifyNonRisponde),
+        );
+        setSearched(true);
+      } finally {
+        if (mine === sequence.current) setLoading(false);
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [text, stakeId, activityId, momentId]);
+  useEffect(
+    () => () => {
+      sequence.current++;
+    },
+    [],
+  );
   return (
     <AppModal
       title={PLAYLIST.trovaCanzoneTitolo}
       subtitle={fillCopy(PLAYLIST.trovaCanzoneAiuto, {
         titolo: `${request.title} · ${request.artist}`,
       })}
-      size="compact"
+      className="pl-sheet pl-sheet--light"
       onClose={onCancel}
-      footer={
-        <>
-          <button type="button" className="button button--ghost" onClick={onCancel}>
-            {MOMENTI.annulla}
-          </button>
-          <button
-            type="button"
-            className="button button--primary"
-            disabled={busy || !trackId}
-            onClick={() => trackId && onMatch(trackId)}
-          >
-            {PLAYLIST.usaQuesta}
-          </button>
-        </>
-      }
     >
-      <div className="pl-admin">
-        <a
-          className="button button--secondary"
-          href={spotifySearchUrl(request.title, request.artist)}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          {PLAYLIST.cercaSuSpotify}
-        </a>
-        <label className="field">
-          <span className="field__label">{PLAYLIST.incollaLink}</span>
+      <div className="pl-sheet__stack">
+        <label className="pl-search">
+          <PlaylistIcon name="search" width={20} height={20} />
           <input
-            className="input"
-            value={link}
-            inputMode="url"
+            className="pl-search__input"
+            type="search"
             autoComplete="off"
-            onChange={(event) => setLink(event.target.value)}
+            maxLength={80}
+            aria-label={PLAYLIST.cercaCampoAdmin}
+            placeholder={PLAYLIST.cercaCampoAdmin}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
           />
         </label>
-        {link.trim() && !trackId ? (
-          <p className="notice notice--warning" role="alert">
-            {PLAYLIST.linkNonValido}
+        {error ? (
+          <p className="pl-note pl-note--warn" role="alert">
+            {error}
           </p>
         ) : null}
+        {loading && results.length === 0 ? (
+          <p className="pl-note" role="status">
+            {PLAYLIST.cercando}
+          </p>
+        ) : null}
+        {searched && !loading && !error && results.length === 0 ? (
+          <p className="pl-note" role="status">
+            {PLAYLIST.nessunRisultato}
+          </p>
+        ) : null}
+        <ul className="pl-results">
+          {results.map((result) => (
+            <li className="pl-result" key={result.trackId}>
+              <SongCover cover={result.cover} size={56} />
+              <div className="pl-result__text">
+                <p className="pl-result__title">{result.title}</p>
+                <p className="pl-result__artists">
+                  {result.explicit ? (
+                    <span className="pl-explicit" aria-label={PLAYLIST.espliciti}>
+                      E
+                    </span>
+                  ) : null}
+                  <span>{artistsLine(result.artists)}</span>
+                </p>
+              </div>
+              <a
+                className="pl-iconbtn pl-iconbtn--ring"
+                href={trackUrl(result.trackId)}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`${PLAYLIST.ascoltaSuSpotify}: ${result.title}`}
+              >
+                <SpotifyIcon tone="black" size={22} />
+              </a>
+              <button
+                type="button"
+                className="pl-addbtn"
+                disabled={busy}
+                aria-label={`${PLAYLIST.usaQuesta}: ${result.title}`}
+                onClick={() => onMatch(result.trackId)}
+              >
+                <PlaylistIcon name="check" width={20} height={20} />
+              </button>
+            </li>
+          ))}
+        </ul>
       </div>
     </AppModal>
   );

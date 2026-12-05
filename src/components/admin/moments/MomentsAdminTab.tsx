@@ -320,7 +320,12 @@ export function MomentsAdminTab({
     setBusy(true);
     setError(null);
     try {
-      await momentsService.adminMutate(stakeId, activityId, payload);
+      await momentsService.adminMutate(
+        stakeId,
+        activityId,
+        payload,
+        moment?.type ?? fields?.type,
+      );
       if (!mounted.current) return;
       retry.current = null;
       setEditor(null);

@@ -12,7 +12,7 @@ import {
   mosaicCovers,
   otherTheme,
   pageContextKey,
-  parseSpotifyTrackId,
+  formatTotalDuration,
   proposalOutcome,
   readPlaylistTheme,
   readSpotifyReturn,
@@ -142,14 +142,13 @@ test("mosaico: quattro riquadri, i mancanti restano segnaposto", () => {
   assert.equal(mosaicCovers([]).length, 4);
 });
 
-test("id del brano da un link incollato", () => {
-  const id = "4uLU6hMCjMI75M1A2tKUQC";
-  assert.equal(parseSpotifyTrackId(`https://open.spotify.com/track/${id}?si=abc`), id);
-  assert.equal(parseSpotifyTrackId(`https://open.spotify.com/intl-it/track/${id}`), id);
-  assert.equal(parseSpotifyTrackId(`spotify:track:${id}`), id);
-  assert.equal(parseSpotifyTrackId(id), id);
-  for (const bad of ["", "ciao", `https://open.spotify.com/album/${id}`, `https://evil.example/track/${id}`, `http://open.spotify.com/track/${id}`])
-    assert.equal(parseSpotifyTrackId(bad), null);
+test("durata totale: minuti arrotondati, ore sopra i 60", () => {
+  assert.equal(formatTotalDuration([]), null);
+  assert.equal(formatTotalDuration([null, undefined]), null);
+  assert.equal(formatTotalDuration([200_000, 190_000]), "7 min");
+  assert.equal(formatTotalDuration([10_000]), "1 min");
+  assert.equal(formatTotalDuration([65 * 60_000]), "1 h 5 min");
+  assert.equal(formatTotalDuration([120 * 60_000]), "2 h");
 });
 
 test("ritorno da Spotify: solo indirizzi admin, legato allo state, scade", () => {

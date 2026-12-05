@@ -34,6 +34,7 @@ import {
   countMyEntries,
   createIntentStore,
   errorReason,
+  formatTotalDuration,
   isUncertainFailure,
   mosaicCovers,
   otherTheme,
@@ -108,7 +109,6 @@ function PlaylistContent({
   const toastId = useRef(0);
   const clock = useRef({ server: 0, monotonic: 0 });
   const intents = useRef(createIntentStore(() => crypto.randomUUID()));
-  const requestedCovers = useRef(new Set<string>());
 
   const moment: ParticipantMoment | null =
     data?.moments.find((item) => item.id === momentId && item.type === "playlist") ??
@@ -177,37 +177,39 @@ function PlaylistContent({
     };
   }, [refresh]);
 
-  // Le copertine arrivano a parte e a mano a mano: finché non ci sono, resta il
-  // segnaposto della stessa misura (nessun salto di layout).
-  const trackIds = useMemo(() => {
+  // Le copertine arrivano a parte (azione "covers", ~1,5 s di budget, anche
+  // null): finché non ci sono resta il segnaposto della stessa misura. Si
+  // chiede di nuovo solo quando compaiono brani nuovi.
+  const trackKey = useMemo(() => {
     const ids = new Set<string>();
     for (const song of view?.songs ?? []) ids.add(song.trackId);
     for (const entry of view?.mine ?? []) if (entry.trackId) ids.add(entry.trackId);
-    return [...ids];
+    return [...ids].sort().join(",");
   }, [view]);
+  const coversLoadedFor = useRef("");
   useEffect(() => {
-    const missing = trackIds.filter((id) => !requestedCovers.current.has(id));
-    if (!missing.length) return;
-    missing.forEach((id) => requestedCovers.current.add(id));
+    if (!trackKey || coversLoadedFor.current === trackKey) return;
+    coversLoadedFor.current = trackKey;
     void (async () => {
-      for (let index = 0; index < missing.length; index += 24) {
-        const chunk = missing.slice(index, index + 24);
-        try {
-          const found = await playlistService.covers(
-            stakeId,
-            activityId,
-            momentId,
-            chunk,
-          );
-          if (!mounted.current) return;
-          setCovers((previous) => ({ ...previous, ...found }));
-        } catch {
-          // Senza copertine resta il segnaposto; riprova al prossimo giro.
-          chunk.forEach((id) => requestedCovers.current.delete(id));
-        }
+      try {
+        const withCovers = await playlistService.covers(
+          stakeId,
+          activityId,
+          momentId,
+        );
+        if (!mounted.current) return;
+        const found: Record<string, SongCoverData | null> = {};
+        for (const song of withCovers.songs)
+          if (song.cover) found[song.trackId] = song.cover;
+        for (const entry of withCovers.mine)
+          if (entry.trackId && entry.cover) found[entry.trackId] = entry.cover;
+        setCovers((previous) => ({ ...previous, ...found }));
+      } catch {
+        // Senza copertine resta il segnaposto; riprova al prossimo cambio.
+        coversLoadedFor.current = "";
       }
     })();
-  }, [trackIds, stakeId, activityId, momentId]);
+  }, [trackKey, stakeId, activityId, momentId]);
   const coverOf = (trackId: string | null, own: SongCoverData | null) =>
     (trackId ? covers[trackId] : null) ?? own;
 
@@ -328,7 +330,7 @@ function PlaylistContent({
     if (!mounted.current) return { ok: true as const };
     setView(outcome.value.playlist);
     const kind = proposalOutcome(outcome.value.entry);
-    setSheet(null);
+    // La ricerca resta aperta: si possono aggiungere più canzoni di fila.
     showToast(
       undoToast(
         kind === "pending" ? PLAYLIST.toastInAttesa : PLAYLIST.toastAggiunta,
@@ -479,6 +481,11 @@ function PlaylistContent({
         entry.trackId === song.trackId &&
         entry.kind === "track",
     ) ?? null;
+  const myTrackIds = new Set(
+    myForPerson
+      .filter((entry) => entry.kind === "track" && entry.trackId)
+      .map((entry) => entry.trackId as string),
+  );
   const mosaic = mosaicCovers(
     songs.map((song) => ({ ...song, cover: coverOf(song.trackId, song.cover) })),
   );
@@ -490,6 +497,7 @@ function PlaylistContent({
       : count === 1
         ? PLAYLIST.unaCanzone
         : fillCopy(PLAYLIST.nCanzoni, { n: String(count) }),
+    formatTotalDuration(songs.map((song) => song.durationMs)),
   ].filter(Boolean);
   const canAdd = open && Boolean(person?.eligible) && !cap.reached;
 
@@ -674,6 +682,8 @@ function PlaylistContent({
           theme={theme}
           canSearch={view.canSearch}
           cap={cap}
+          myTrackIds={myTrackIds}
+          toast={toastNode(true)}
           onPropose={propose}
           onRequest={requestSong}
           onClose={() => setSheet(null)}

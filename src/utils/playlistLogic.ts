@@ -274,35 +274,25 @@ export function artistsLine(artists: readonly string[]) {
 }
 
 // ---------------------------------------------------------------------------
-// Link di un brano incollato dal dirigente
+// Durata totale
 // ---------------------------------------------------------------------------
 
-const TRACK_ID = /^[A-Za-z0-9]{22}$/;
-
-/** Id di un brano da un link di Spotify, da `spotify:track:<id>` o dall'id nudo. */
-export function parseSpotifyTrackId(input: string): string | null {
-  const text = input.trim();
-  if (!text) return null;
-  if (TRACK_ID.test(text)) return text;
-  const uri = /^spotify:track:([A-Za-z0-9]{22})$/.exec(text);
-  if (uri) return uri[1];
-  try {
-    const url = new URL(text);
-    if (url.protocol !== "https:" || url.hostname !== "open.spotify.com")
-      return null;
-    const match = /^\/(?:intl-[a-z]{2}(?:-[A-Za-z]{2})?\/)?track\/([A-Za-z0-9]{22})\/?$/.exec(
-      url.pathname,
-    );
-    return match ? match[1] : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Ricerca sul sito di Spotify per titolo e cantante di una richiesta. */
-export function spotifySearchUrl(title: string, artist: string) {
-  const q = `${title} ${artist}`.trim().slice(0, 120);
-  return `https://open.spotify.com/search/${encodeURIComponent(q)}`;
+/** "47 min", "1 h 5 min", "2 h": null se nessuna canzone ha la durata. */
+export function formatTotalDuration(
+  durations: readonly (number | null | undefined)[],
+): string | null {
+  const known = durations.filter(
+    (value): value is number => typeof value === "number" && value > 0,
+  );
+  if (!known.length) return null;
+  const minutes = Math.max(
+    1,
+    Math.round(known.reduce((sum, value) => sum + value, 0) / 60_000),
+  );
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
 // ---------------------------------------------------------------------------
