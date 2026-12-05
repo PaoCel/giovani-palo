@@ -574,9 +574,19 @@ brani già in playlist dal sito.
 - Verifica: la lettura in cache (10 minuti) sceglie solo i candidati; per un
   candidato il server controlla che la riga `managedUris` manchi, poi rilegge
   la playlist senza cache e, nella transazione, ricontrolla che la riga manchi
-  ancora e che `songs/{id}` non sia cambiato dopo il controllo. Spotify lento o
-  in pausa = non esente. Un brano messo col link da meno di 10 minuti, che la
-  cache non ha ancora, consuma il tetto.
+  ancora. Altri +1 sullo stesso brano o un nuovo giro della transazione non
+  tolgono l'esenzione. Spotify lento o in pausa = non esente.
+- Best effort: un brano messo col link da meno di 10 minuti, che la cache non
+  ha ancora, fa pagare il tetto.
+- Rischio di rate limit al galà: ogni proposta di un brano del link costa una
+  lettura fresca della playlist, cioè una chiamata a Spotify ogni 50 brani
+  (una playlist di 300 brani = 6 chiamate a proposta). Con molte proposte di
+  brani del link nello stesso minuto si può arrivare al limite di Spotify: il
+  sito risponde "non esente" (la proposta paga il tetto) e la sync aspetta.
+- "Gestisci": un brano del link sta nella scheda playlist finché è su Spotify
+  e la decisione non è `rejected`/`removed`, con i suoi voti e chi li ha dati
+  (anche se sono tutti +1 esenti); non compare tra "Da approvare". Nella vista
+  dei ragazzi le righe del link mostrano i voti del documento `songs`.
 - Le entry `capExempt` non rendono un brano "desiderato": in playlist ⇔
   decisione `auto`/`approved` e almeno un sostenitore attivo non esente.
   `supporters` resta il totale dei voti (più votate); `payingSupporters` conta
@@ -594,9 +604,11 @@ brani già in playlist dal sito.
 
 - `getPlaylistTracks` risponde `{items, fetchedAt}` (`fetchedAt` = quando la
   lettura è partita). Dopo ogni scrittura su Spotify la sync svuota la cache
-  della stessa istanza e, a fine giro, scrive `remoteChangedAt` nello stato:
-  una lettura in cache più vecchia di quel momento viene rifatta senza cache
-  (vista dei ragazzi e "Gestisci").
+  della stessa istanza e scrive `remoteChangedAt` nello stato prima e dopo la
+  scrittura, anche quando fallisce o la risposta si perde: una lettura in
+  cache più vecchia di quel timbro viene rifatta senza cache (vista dei
+  ragazzi e "Gestisci"). Momento nascosto: la vista ha `remoteLoaded: true`
+  (non mostra l'elenco), il client non ritenta.
 - Vista dei ragazzi: un brano che l'app gestisce ancora ma non vuole più (sta
   per uscire) non si mostra anche se la lettura lo ha.
 - "Gestisci", `toSync` con playlist esistente: desiderati che non sono né su
@@ -618,6 +630,3 @@ brani già in playlist dal sito.
   stesso brano che una sync sta aggiungendo (scrittura su Spotify fatta, riga
   `managedUris` non ancora scritta), una proposta in quell'istante può essere
   esente, e la riconciliazione può attribuire all'app la copia messa col link.
-  Stessa classe: tra la rimozione su Spotify e la fine della sync, un'altra
-  istanza con la cache vecchia può mostrare per qualche secondo un brano appena
-  tolto.
