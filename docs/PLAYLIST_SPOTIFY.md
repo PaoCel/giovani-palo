@@ -306,3 +306,68 @@ implementati oggi (bozza, pubblicato, nascosto), più: proposte chiuse
 4. Collaudo nel browser loggato (ragazzo ≥14, ragazzo <14, genitore con due
    figli, admin) e Safari iOS; deploy rules → functions → hosting con
    conferma; "Collega Spotify" con Claudio.
+
+## Decisioni tecniche dopo la seconda review (2026-12-05)
+
+Prevalgono sulle sezioni sopra dove le contraddicono. I controesempi della
+review diventano test (crash controllati, concorrenza, cambio account).
+
+1. **Moderazione e sostegni.** "Rifiuta" e "Rimuovi" ritirano d'ufficio le
+   entries attive del brano (`withdrawnReason: moderated`, stato di prima
+   conservato); "Riporta in attesa" e "Ripristina" le riattivano (azione del
+   dirigente, fuori tetto). Così il tetto conta solo entries `active` e una
+   riproposta crea solo l'entry di chi ripropone (brano → `pending`). Se chi
+   ripropone ha già un'entry attiva sul brano è un no-op.
+2. **Tetto sulle azioni del ragazzo.** `proposeSong`, `requestSong` e
+   `undoWithdraw` controllano il tetto in transazione: ritira A, aggiungi B,
+   ripristina A con tetto pieno ⇒ "Hai usato le tue 5 canzoni". Senza tetto,
+   massimo 10 richieste scritte a mano all'ora per iscrizione.
+3. **Annulla e retry.** Ogni azione salva una ricevuta (`requestId`, entità
+   toccate con la loro `revision` prima e dopo). "Annulla" applica l'inverso
+   solo se tutte le entità sono ancora alla revisione "dopo"; altrimenti "Non
+   si può più annullare: è cambiata nel frattempo". Stessa `requestId` ⇒ stessa
+   ricevuta.
+4. **Momento nascosto o chiuso.** La sync non si ferma mai: nascondere riguarda
+   l'app, non Spotify. Il ragazzo conserva la vista privata delle sue proposte
+   (come oggi per i momenti nascosti) e può sempre ritirare; a proposte chiuse
+   può ritirare e segnalare, non aggiungere. "Riapri" = chiusura spostata in
+   avanti dall'admin. Se la playlist era stata aperta ai ragazzi, il link può
+   essere già uscito: la spec non promette il contrario.
+5. **Richieste scritte a mano.** Entry `kind: request` con stato
+   `open | matched | dismissed`. `matchRequest` (dirigente) conserva la
+   richiesta (`matchedTrackId`), crea o riusa l'entry `track` della stessa
+   iscrizione e imposta `approved` (decisione esplicita, `decisionPrevious`
+   conservato); inverso `unmatchRequest` atomico che ritira l'entry creata dal
+   match e riapre la richiesta. `dismissRequest` ↔ `reopenRequest`. Il ragazzo
+   vede la richiesta come "Da cercare", "Trovata: <titolo>" o "Non trovata".
+6. **Età.** Il server applica la guardia per età dell'**utente che agisce** a
+   `searchSongs` e `proposeSong`; data di nascita assente o non valida ⇒
+   trattata come sotto i 14. Funzione nuova accanto a `adultAge.js`.
+7. **Segnalazioni** in `moments/{m}/reports/{trackId}__{uid}`, separate dalle
+   entries: non consumano tetto né sostegni; "Annulla segnalazione".
+   `songs.reportCount` mantenuto in transazione.
+8. **Mercato** `market=IT` in ricerca e lookup, anche nella chiave di cache.
+9. **Sync con operazioni persistenti.** Prima di ogni POST/DELETE il worker
+   scrive `syncOps/{opId}` (`inflight`, URI, `generation`, `fence`) e solo dopo
+   chiama Spotify; a esito noto marca `done` e aggiorna `managedUris`. Chi
+   prende la lease riconcilia prima le operazioni `inflight` leggendo il
+   remoto (URI presenti ⇒ gestiti). Lease di 2 minuti con `fence` crescente,
+   ricontrollata prima di ogni chiamata in scrittura; timeout per chiamata 10 s.
+   Duplicati di un URI gestito ⇒ DELETE dell'URI e un solo POST.
+   `generation` = `epoch` del collegamento + id della playlist: il commit di
+   `syncedRevision` avviene in transazione solo se la generazione non è
+   cambiata; con un account nuovo playlist e `managedUris` ripartono da zero.
+   La creazione della playlist passa dalla stessa lease. Un URI gestito non più
+   desiderato si toglie anche se Claudio l'ha aggiunto a mano (documentato
+   nel pannello: "La playlist si gestisce da qui").
+10. **Quota condivisa.** Un `429` o `QUOTA_EXCEEDED` scrive `pausedUntil` sul
+    collegamento del palo: ricerca e worker lo rispettano tutti; la ricerca
+    risponde `spotify-unavailable` e il client offre "Scrivila tu".
+11. **OAuth interrotto.** Se lo scambio fallisce dopo il consumo dello `state`,
+    `finish` risponde "Collegamento non riuscito, riprova" e l'admin riparte
+    con un nuovo `start`; nessun collegamento a metà viene salvato.
+12. **Consumer esistenti.** Roster (`activityMoments.js:201`), contesto
+    partecipante (limite 101 entries, `:400`) e client (una sola entry per
+    persona, `ActivityProgram.tsx:246`) si adattano a più entries per
+    iscrizione, con paginazione. `ownership_changed` resta gestito dal
+    riconciliatore anche per le entries `playlist`.
