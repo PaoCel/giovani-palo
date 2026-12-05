@@ -13,7 +13,7 @@ ricerca su Spotify, e la canzone finisce davvero in una playlist.
 | Inserimento | la canzone va in playlist **subito** |
 | Testi espliciti | le canzoni segnate `explicit` da Spotify vanno **in attesa**: le approvano gli admin del palo |
 | Dopo il galà | un tasto apre la playlist a tutti i ragazzi ("Apri in Spotify") |
-| Canzoni a testa | tetto configurabile dall'admin; default 5 (da confermare), "Nessun limite" possibile |
+| Canzoni a testa | default 5, modificabile dall'admin per momento, "Nessun limite" possibile (confermato da Paolo) |
 | Account Spotify | Premium del fratello di Paolo, dirigente: è proprietario dell'app Spotify e della playlist |
 | Configurabile | è un tipo di momento: ogni admin lo crea, lo apre, lo chiude dall'editor "Programma" |
 
