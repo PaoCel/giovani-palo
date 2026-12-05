@@ -10,6 +10,7 @@ import type {
   PlaylistParticipantView,
   SearchSongsResponse,
   SongCover,
+  PlaylistSourceResponse,
   SpotifyConnectRequest,
   SpotifyConnectionResponse,
   SpotifyFinishResponse,
@@ -231,6 +232,46 @@ export const playlistService = {
       expectedRevision,
       requestId,
     });
+  },
+  /** A playlist the connected account already has (pasted link). */
+  async useExistingPlaylist(
+    stakeId: string,
+    activityId: string,
+    momentId: string,
+    link: string,
+    expectedRevision: number,
+    requestId: string,
+  ) {
+    return (
+      await adminCall({
+        action: "useExistingPlaylist",
+        stakeId,
+        activityId,
+        momentId,
+        link,
+        expectedRevision,
+        requestId,
+      })
+    ).data as PlaylistSourceResponse;
+  },
+  /** Back to a playlist made by the site. */
+  async useNewPlaylist(
+    stakeId: string,
+    activityId: string,
+    momentId: string,
+    expectedRevision: number,
+    requestId: string,
+  ) {
+    return (
+      await adminCall({
+        action: "useNewPlaylist",
+        stakeId,
+        activityId,
+        momentId,
+        expectedRevision,
+        requestId,
+      })
+    ).data as PlaylistSourceResponse;
   },
 };
 

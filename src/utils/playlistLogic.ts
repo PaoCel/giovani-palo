@@ -304,6 +304,38 @@ export function createIntentStore(
 // Errori
 // ---------------------------------------------------------------------------
 
+/**
+ * Playlist che l'account ha già: il contesto (che non chiama Spotify) porta solo
+ * le canzoni dell'app. Finché "covers" non porta la tracklist nuova si tiene
+ * quella completa di prima: le righe dell'app prendono i dati nuovi, quelle
+ * messe col link restano, quelle dell'app uscite dalla playlist spariscono, le
+ * nuove dell'app vanno in fondo. Con una vista già completa vince la nuova.
+ */
+export function keepRemoteTracklist(
+  previous: PlaylistParticipantView | null,
+  next: PlaylistParticipantView,
+): PlaylistParticipantView {
+  if (
+    next.source !== "existing" ||
+    next.remoteLoaded !== false ||
+    previous?.source !== "existing" ||
+    previous.remoteLoaded === false
+  )
+    return next;
+  const fresh = new Map(next.songs.map((song) => [song.trackId, song]));
+  const songs: PlaylistSong[] = [];
+  const seen = new Set<string>();
+  for (const song of previous.songs) {
+    const row = fresh.get(song.trackId);
+    if (row) songs.push(row);
+    else if (song.fromLink) songs.push(song);
+    else continue;
+    seen.add(song.trackId);
+  }
+  for (const song of next.songs) if (!seen.has(song.trackId)) songs.push(song);
+  return { ...next, songs, remoteLoaded: true };
+}
+
 export function errorReason(error: unknown): string {
   const details = (error as { details?: { reason?: unknown } } | null)?.details;
   return typeof details?.reason === "string" ? details.reason : "";

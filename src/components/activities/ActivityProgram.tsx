@@ -271,6 +271,9 @@ function ProgramContent({
             nowMs >= Date.parse(moment.participation.opensAt) &&
             nowMs < Date.parse(moment.participation.closesAt);
           const songs = moment.playlistView.songs.length;
+          // Playlist che l'account ha già: il programma non chiama Spotify e non
+          // conosce i brani messi col link, quindi niente conteggio qui.
+          const countKnown = moment.playlistView.source !== "existing";
           return (
             <div key={moment.id} className="moments-day">
               {showDay ? <h3>{heading}</h3> : null}
@@ -285,14 +288,15 @@ function ProgramContent({
                     <p className="moments-hint">
                       {restricted
                         ? PLAYLIST.cardChiusa
-                        : (songs === 0
-                            ? PLAYLIST.cardNessunaCanzone
-                            : songs === 1
-                              ? PLAYLIST.unaCanzone
-                              : fillCopy(PLAYLIST.nCanzoni, {
-                                  n: String(songs),
-                                })) +
-                          " · " +
+                        : (!countKnown
+                            ? ""
+                            : (songs === 0
+                                ? PLAYLIST.cardNessunaCanzone
+                                : songs === 1
+                                  ? PLAYLIST.unaCanzone
+                                  : fillCopy(PLAYLIST.nCanzoni, {
+                                      n: String(songs),
+                                    })) + " · ") +
                           (isOpen && moment.participation
                             ? fillCopy(PLAYLIST.cardAperta, {
                                 data: formatDateTime(

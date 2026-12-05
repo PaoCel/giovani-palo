@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { AppModal } from "@/components/AppModal";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { PlaylistIcon } from "@/components/playlist/PlaylistIcons";
@@ -13,6 +13,7 @@ import {
 } from "@/services/firestore/playlistService";
 import type {
   ActivityMoment,
+  PlaylistSourceResponse,
   ManageRequest,
   ManageSong,
   SongSearchResult,
@@ -218,6 +219,238 @@ export function SpotifyBlock({
           onConfirm={() =>
             void run(() => spotifyConnectService.confirmCandidate(stakeId))
           }
+        />
+      ) : null}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Playlist su Spotify: nuova (creata dal sito) o una che l'account ha già
+// ---------------------------------------------------------------------------
+
+const SOURCE_ERRORS: Record<string, string> = {
+  invalid_link: PLAYLIST.erroreLinkPlaylist,
+  playlist_not_found: PLAYLIST.errorePlaylistNonTrovata,
+  playlist_not_owned: PLAYLIST.errorePlaylistNonTua,
+  spotify_not_connected: PLAYLIST.collegaPerPlaylistEsistente,
+  spotify_expired: PLAYLIST.spotifyRicollega,
+};
+
+/**
+ * Nell'editor del momento playlist, sotto "Canzoni a testa". Agisce subito sul
+ * momento salvato (non aspetta "Salva"): `onChanged` riceve la revisione nuova,
+ * che l'editor usa come expectedRevision del salvataggio dopo.
+ */
+export function PlaylistSourceBlock({
+  stakeId,
+  activityId,
+  moment,
+  revision,
+  connected,
+  disabled,
+  onChanged,
+}: {
+  stakeId: string;
+  activityId: string;
+  /** null finché il momento non è salvato. */
+  moment: ActivityMoment | null;
+  revision: number | null;
+  connected: boolean;
+  disabled?: boolean;
+  onChanged: (result: PlaylistSourceResponse) => void;
+}) {
+  const linked = moment?.playlist?.source === "existing" && moment.playlist.hasPlaylist;
+  const [mode, setMode] = useState<"new" | "existing">(linked ? "existing" : "new");
+  const [editing, setEditing] = useState(false);
+  const [link, setLink] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [confirmNew, setConfirmNew] = useState(false);
+  const intents = useRef(createIntentStore(() => crypto.randomUUID()));
+  const fieldId = useId();
+  const errorId = useId();
+
+  async function run(
+    key: string,
+    call: (requestId: string) => Promise<PlaylistSourceResponse>,
+  ) {
+    if (busy || !moment || revision === null) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const result = await call(intents.current.idFor(key));
+      intents.current.settle(key);
+      onChanged(result);
+      setMode(result.source === "existing" ? "existing" : "new");
+      setEditing(false);
+      setConfirmNew(false);
+      setLink("");
+    } catch (failure) {
+      const code = String((failure as { code?: string }).code ?? "");
+      if (!isUncertainFailure(code)) intents.current.settle(key);
+      setProblem(
+        SOURCE_ERRORS[errorReason(failure)] ??
+          (code.includes("aborted")
+            ? MOMENTI.conflittoStato
+            : getAdminActionError(failure, MOMENTI.erroreAzione)),
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  function linkExisting() {
+    const text = link.trim();
+    if (!moment || revision === null || !text) {
+      setProblem(PLAYLIST.erroreLinkPlaylist);
+      return;
+    }
+    void run(`existing|${moment.id}|${text}`, (requestId) =>
+      playlistService.useExistingPlaylist(stakeId, activityId, moment.id, text, revision, requestId),
+    );
+  }
+  function switchToNew() {
+    if (!moment || revision === null) return;
+    void run(`new|${moment.id}`, (requestId) =>
+      playlistService.useNewPlaylist(stakeId, activityId, moment.id, revision, requestId),
+    );
+  }
+  const off = disabled || busy;
+  const linkField = (
+    <div className="field">
+      <label className="field__label" htmlFor={fieldId}>
+        {PLAYLIST.linkPlaylist}
+      </label>
+      <div className="pl-admin__row">
+        <input
+          id={fieldId}
+          className="input"
+          type="url"
+          inputMode="url"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="https://open.spotify.com/playlist/..."
+          value={link}
+          disabled={off || !connected || !moment}
+          aria-invalid={problem ? true : undefined}
+          aria-describedby={problem ? errorId : undefined}
+          onChange={(event) => {
+            setLink(event.target.value);
+            setProblem(null);
+          }}
+          onKeyDown={(event) => {
+            // Il campo sta nel modulo del momento: Invio usa il link, non salva.
+            if (event.key === "Enter") {
+              event.preventDefault();
+              linkExisting();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="button button--primary button--small"
+          disabled={off || !connected || !moment || !link.trim()}
+          onClick={linkExisting}
+        >
+          {busy ? MOMENTI.salvataggio : PLAYLIST.usaQuestaPlaylist}
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <section className="pl-admin__box" aria-label={PLAYLIST.playlistSuSpotify}>
+      <strong>{PLAYLIST.playlistSuSpotify}</strong>
+      {linked ? (
+        <>
+          <div className="pl-admin__row">
+            <div>
+              <SpotifyAttribution tone="black" label="" />
+              <p className="pl-manage-row__title">{moment?.playlist?.existingName || PLAYLIST.unaCheHaiGia}</p>
+            </div>
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              disabled={off}
+              onClick={() => {
+                setEditing((value) => !value);
+                setProblem(null);
+              }}
+              aria-expanded={editing}
+            >
+              {PLAYLIST.cambiaPlaylist}
+            </button>
+            <button
+              type="button"
+              className="button button--ghost button--small"
+              disabled={off}
+              onClick={() => {
+                setConfirmNew(true);
+                setProblem(null);
+              }}
+            >
+              {PLAYLIST.usaUnaNuova}
+            </button>
+          </div>
+          {editing ? linkField : null}
+        </>
+      ) : (
+        <>
+          <div className="moments-options">
+            <button
+              type="button"
+              className="moments-choice"
+              aria-pressed={mode === "new"}
+              disabled={off}
+              onClick={() => {
+                setMode("new");
+                setProblem(null);
+              }}
+            >
+              <strong>{PLAYLIST.nuovaPlaylist}</strong>
+              <span>{PLAYLIST.nuovaPlaylistAiuto}</span>
+            </button>
+            <button
+              type="button"
+              className="moments-choice"
+              aria-pressed={mode === "existing"}
+              disabled={off || !moment}
+              onClick={() => {
+                setMode("existing");
+                setProblem(null);
+              }}
+            >
+              <strong>{PLAYLIST.unaCheHaiGia}</strong>
+              <span>{PLAYLIST.unaCheHaiGiaAiuto}</span>
+            </button>
+          </div>
+          {!moment ? (
+            <p className="moments-hint">{PLAYLIST.salvaPerPlaylistEsistente}</p>
+          ) : mode === "existing" ? (
+            <>
+              {!connected ? <p className="moments-hint">{PLAYLIST.collegaPerPlaylistEsistente}</p> : null}
+              {linkField}
+            </>
+          ) : null}
+        </>
+      )}
+      {problem ? (
+        <p id={errorId} className="notice notice--warning" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      {confirmNew ? (
+        <ConfirmSheet
+          title={PLAYLIST.usaUnaNuovaTitolo}
+          body={PLAYLIST.usaUnaNuovaCorpo}
+          cancelLabel={PLAYLIST.tieniQuestaPlaylist}
+          confirmLabel={PLAYLIST.usaUnaNuova}
+          busy={busy}
+          error={problem}
+          onCancel={() => {
+            if (!busy) setConfirmNew(false);
+          }}
+          onConfirm={switchToNew}
         />
       ) : null}
     </section>
@@ -530,9 +763,14 @@ export function PlaylistManageModal({
         <div className="pl-manage-row__actions">
           {tab === "playlist" ? (
             <>
-              <button type="button" className="button button--danger button--small" disabled={busy} onClick={() => songAction(song, "remove")}>
-                {PLAYLIST.rimuovi}
-              </button>
+              {song.fromLink ? (
+                // Messa col link di Spotify: l'app non la toglie (si toglie da Spotify).
+                <p className="pl-manage-row__meta">{PLAYLIST.aggiuntaColLink}</p>
+              ) : (
+                <button type="button" className="button button--danger button--small" disabled={busy} onClick={() => songAction(song, "remove")}>
+                  {PLAYLIST.rimuovi}
+                </button>
+              )}
               {song.decision === "approved" ? (
                 <button type="button" className="button button--ghost button--small" disabled={busy} onClick={() => songAction(song, "backToPending")}>
                   {PLAYLIST.riportaInAttesa}

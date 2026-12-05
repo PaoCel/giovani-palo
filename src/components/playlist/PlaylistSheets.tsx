@@ -172,7 +172,8 @@ export function SongMenuSheet({
             {PLAYLIST.togliDallaPlaylist}
           </button>
         ) : null}
-        {!mineEntry || song.reportedByMe ? (
+        {/* Messa col link di Spotify: nessuno l'ha proposta nell'app, non si segnala. */}
+        {(!mineEntry || song.reportedByMe) && !song.fromLink ? (
           <button
             type="button"
             className="pl-action pl-action--danger"

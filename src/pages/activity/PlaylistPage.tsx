@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type SetStateAction,
+} from "react";
 import { Link, useParams } from "react-router-dom";
 import { AppLoader } from "@/components/AppLoader";
 import { PlaylistIcon } from "@/components/playlist/PlaylistIcons";
@@ -36,6 +43,7 @@ import {
   errorReason,
   formatTotalDuration,
   isUncertainFailure,
+  keepRemoteTracklist,
   mosaicCovers,
   otherTheme,
   pageContextKey,
@@ -50,6 +58,14 @@ import {
 import "@/styles/playlist.css";
 
 type Sheet = "search" | "mine" | null;
+
+/** I brani di una vista: le copertine si chiedono di nuovo solo se cambiano. */
+function trackKeyOf(view: PlaylistParticipantView | null) {
+  const ids = new Set<string>();
+  for (const song of view?.songs ?? []) ids.add(song.trackId);
+  for (const entry of view?.mine ?? []) if (entry.trackId) ids.add(entry.trackId);
+  return [...ids].sort().join(",");
+}
 
 /** Pagina della playlist di un momento: ragazzo e genitore (tutti i ruoli con un account). */
 export function PlaylistPage() {
@@ -91,6 +107,13 @@ function PlaylistContent({
   const { session } = useAuth();
   const [data, setData] = useState<MomentsContext | null>(null);
   const [view, setView] = useState<PlaylistParticipantView | null>(null);
+  // Ogni vista nuova (contesto o scrittura) alza il contatore: la tracklist di
+  // "covers" si applica solo se nel frattempo non è arrivato niente di più nuovo.
+  const viewStamp = useRef(0);
+  function showView(next: SetStateAction<PlaylistParticipantView | null>) {
+    viewStamp.current++;
+    setView(next);
+  }
   const [covers, setCovers] = useState<Record<string, SongCoverData | null>>({});
   const [activityTitle, setActivityTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -146,8 +169,16 @@ function PlaylistContent({
       setData(result);
       const found = result.moments.find((item) => item.id === momentId);
       if (found?.playlistView) {
-        setView(found.playlistView);
-        settleVisibleIntents(found.playlistView.mine);
+        const next = found.playlistView;
+        // Playlist che l'account ha già: il contesto non porta i brani messi col
+        // link; si tiene la tracklist di prima e "covers" porta quella nuova.
+        viewStamp.current++;
+        setView((previous) => keepRemoteTracklist(previous, next));
+        settleVisibleIntents(next.mine);
+        if (next.source === "existing") {
+          coversLoadedFor.current = "";
+          setCoverTick((tick) => tick + 1);
+        }
       }
       setPersonId((previous) => {
         const eligible = result.people.filter((person) => person.eligible);
@@ -203,12 +234,7 @@ function PlaylistContent({
   // Le copertine arrivano a parte (azione "covers", ~1,5 s di budget, anche
   // null): finché non ci sono resta il segnaposto della stessa misura. Si
   // chiede di nuovo solo quando compaiono brani nuovi.
-  const trackKey = useMemo(() => {
-    const ids = new Set<string>();
-    for (const song of view?.songs ?? []) ids.add(song.trackId);
-    for (const entry of view?.mine ?? []) if (entry.trackId) ids.add(entry.trackId);
-    return [...ids].sort().join(",");
-  }, [view]);
+  const trackKey = useMemo(() => trackKeyOf(view), [view]);
   const coversLoadedFor = useRef("");
   const coverAttempts = useRef(0);
   const coverRetry = useRef<number | undefined>(undefined);
@@ -216,6 +242,7 @@ function PlaylistContent({
   useEffect(() => {
     if (!trackKey || coversLoadedFor.current === trackKey) return;
     coversLoadedFor.current = trackKey;
+    const stamp = viewStamp.current;
     void (async () => {
       try {
         const withCovers = await playlistService.covers(
@@ -224,6 +251,17 @@ function PlaylistContent({
           momentId,
         );
         if (!mounted.current) return;
+        // Playlist che l'account ha già: "covers" porta la tracklist completa di
+        // Spotify (anche i brani messi col link). Si applica solo se nessuna
+        // vista più nuova è arrivata nel frattempo.
+        if (
+          withCovers.source === "existing" &&
+          withCovers.remoteLoaded &&
+          stamp === viewStamp.current
+        ) {
+          coversLoadedFor.current = trackKeyOf(withCovers);
+          setView(withCovers);
+        }
         const found: Record<string, SongCoverData | null> = {};
         let missing = false;
         for (const song of withCovers.songs)
@@ -358,7 +396,7 @@ function PlaylistContent({
     );
     if (!mounted.current) return;
     if (result.ok) {
-      setView(result.value.playlist);
+      showView(result.value.playlist);
       showToast({ message: PLAYLIST.toastAnnullato, kind: "info" });
     } else showToast({ message: result.error, kind: "error" });
   }
@@ -377,12 +415,16 @@ function PlaylistContent({
     if (!outcome.ok) return { ok: false as const, error: outcome.error };
     intents.current.settle(`withdraw|${outcome.value.entry.entryId}`);
     if (!mounted.current) return { ok: true as const };
-    setView(outcome.value.playlist);
+    showView(outcome.value.playlist);
     const kind = proposalOutcome(outcome.value.entry);
     // La ricerca resta aperta: si possono aggiungere più canzoni di fila.
     showToast(
       undoToast(
-        kind === "pending" ? PLAYLIST.toastInAttesa : PLAYLIST.toastAggiunta,
+        outcome.value.alreadyInPlaylist
+          ? PLAYLIST.toastGiaInPlaylist
+          : kind === "pending"
+            ? PLAYLIST.toastInAttesa
+            : PLAYLIST.toastAggiunta,
         { registrationId, kind: "propose", undoOf: outcome.requestId },
       ),
     );
@@ -406,7 +448,7 @@ function PlaylistContent({
     if (!outcome.ok) return { ok: false as const, error: outcome.error };
     intents.current.settle(`withdraw|${outcome.value.entry.entryId}`);
     if (!mounted.current) return { ok: true as const };
-    setView(outcome.value.playlist);
+    showView(outcome.value.playlist);
     setSheet(null);
     showToast(
       undoToast(PLAYLIST.toastRichiesta, {
@@ -440,7 +482,7 @@ function PlaylistContent({
       showToast({ message: outcome.error, kind: "error" });
       return;
     }
-    setView(outcome.value.playlist);
+    showView(outcome.value.playlist);
     setMenuSong(null);
     showToast(
       undoToast(
@@ -481,7 +523,7 @@ function PlaylistContent({
       showToast({ message: outcome.error, kind: "error" });
       return;
     }
-    setView(outcome.value.playlist);
+    showView(outcome.value.playlist);
     showToast({
       message: removing
         ? PLAYLIST.toastSegnalazioneAnnullata
@@ -555,11 +597,19 @@ function PlaylistContent({
   // Momento nascosto: il server manda solo le proposte della persona, non
   // l'elenco; conteggio ed "elenco vuoto" sarebbero falsi.
   const restricted = Boolean(moment?.restricted);
+  // Playlist che l'account ha già: si contano tutti i brani di Spotify, e finché
+  // la lettura di Spotify non è arrivata niente "Ancora nessuna canzone".
+  const existing = view.source === "existing";
+  const remotePending = existing && view.remoteLoaded === false;
   const meta = [
     activityTitle,
-    restricted
+    restricted || remotePending
       ? null
-      : count === 0
+      : existing
+        ? count === 1
+          ? PLAYLIST.unBrano
+          : fillCopy(PLAYLIST.nBrani, { n: String(count) })
+        : count === 0
       ? PLAYLIST.cardNessunaCanzone
       : count === 1
         ? PLAYLIST.unaCanzone
@@ -693,7 +743,9 @@ function PlaylistContent({
           ) : null}
         </div>
 
-        {restricted ? null : songs.length === 0 ? (
+        {restricted ? null : songs.length === 0 && remotePending ? (
+          <p className="pl-note pl-note--page" role="status">{PLAYLIST.caricoPlaylist}</p>
+        ) : songs.length === 0 ? (
           <p className="pl-note pl-note--page">{PLAYLIST.elencoVuoto}</p>
         ) : (
           <ol className="pl-tracks">

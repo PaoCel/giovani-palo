@@ -124,10 +124,16 @@ export interface SongCover {
   small: string | null; // ~64 px
   large: string; // ~300 px
 }
+/** Where the Spotify playlist comes from: made by the site, or one the account already had. */
+export type PlaylistSource = "created" | "existing";
 export interface PlaylistMomentSummary {
   maxPerPerson: number | null;
   openToParticipants: boolean;
   hasPlaylist: boolean;
+  /** Missing on older servers: "created". */
+  source?: PlaylistSource;
+  /** Admin answers only, with source "existing": the name read from Spotify. */
+  existingName?: string | null;
   syncState: PlaylistSyncState;
   syncError: PlaylistSyncError | null;
 }
@@ -147,6 +153,8 @@ export interface PlaylistSong {
   reportedByMe: boolean;
   /** null only if Spotify could not be reached. */
   cover: SongCover | null;
+  /** Added through the Spotify link, nobody proposed it in the app: no actions. */
+  fromLink?: boolean;
 }
 /** One own proposal (track or free-text request), only the active ones. */
 export interface PlaylistMyEntry {
@@ -170,6 +178,13 @@ export interface PlaylistMyEntry {
   cover: SongCover | null; // null for requests
 }
 export interface PlaylistParticipantView {
+  /** Missing on older servers: "created". */
+  source?: PlaylistSource;
+  /**
+   * false while the tracks added through the Spotify link are not known yet
+   * (the context never calls Spotify; `covers` brings them): no "empty" state.
+   */
+  remoteLoaded?: boolean;
   maxPerPerson: number | null;
   openToParticipants: boolean;
   /** Only when the admin opened the playlist to participants. */
@@ -241,6 +256,8 @@ export interface SearchSongsResponse {
 /** propose/request/withdraw/undo: result plus the refreshed view. */
 export interface PlaylistMutationResponse {
   entry: PlaylistEntryResult;
+  /** proposeSong: the song was already in the playlist (a +1 that does not use the cap). */
+  alreadyInPlaylist?: boolean;
   playlist: PlaylistParticipantView;
 }
 export interface ReportSongResponse {
@@ -266,6 +283,8 @@ export interface ManageSong {
   /** Decision revision: use it as expectedRevision for song actions. */
   revision: number;
   cover: SongCover | null;
+  /** On Spotify through the link, not added by the app: it comes off only from Spotify. */
+  fromLink?: boolean;
 }
 export interface ManageRequest {
   entryId: string;
@@ -293,6 +312,10 @@ export interface SpotifyConnection {
 export interface PlaylistManageView {
   /** Revisione del momento letta con la vista: è l'expectedRevision delle azioni. */
   momentRevision: number;
+  source?: PlaylistSource;
+  existingName?: string | null;
+  /** false when the Spotify tracklist could not be read in time. */
+  remoteLoaded?: boolean;
   maxPerPerson: number | null;
   openToParticipants: boolean;
   spotifyUrl: string | null;
@@ -323,7 +346,18 @@ export type PlaylistAdminRequest =
   | (PlaylistBase & { action: "matchRequest"; entryId: string; trackId: string; expectedRevision: number; requestId: string })
   | (PlaylistBase & { action: "unmatchRequest" | "dismissRequest" | "reopenRequest"; entryId: string; expectedRevision: number; requestId: string })
   | (PlaylistBase & { action: "setOpenToParticipants"; open: boolean; requestId: string })
-  | (PlaylistBase & { action: "recreatePlaylist"; expectedRevision: number; requestId: string });
+  | (PlaylistBase & { action: "recreatePlaylist"; expectedRevision: number; requestId: string })
+  /** A playlist the connected account already has. Answer: PlaylistSourceResponse. */
+  | (PlaylistBase & { action: "useExistingPlaylist"; link: string; expectedRevision: number; requestId: string })
+  /** Back to a playlist made by the site (only from source "existing"). Answer: PlaylistSourceResponse. */
+  | (PlaylistBase & { action: "useNewPlaylist"; expectedRevision: number; requestId: string });
+export interface PlaylistSourceResponse {
+  revision: number;
+  spotifyUrl: string | null;
+  source: PlaylistSource;
+  existingName: string | null;
+  openToParticipants: boolean;
+}
 export interface PlaylistManageResponse {
   manage: PlaylistManageView;
 }
@@ -362,7 +396,11 @@ export type PlaylistErrorReason =
   | "busy"
   | "spotify_not_connected"
   | "spotify_expired"
-  | "no_playlist";
+  | "no_playlist"
+  | "invalid_link"
+  | "playlist_not_found"
+  | "playlist_not_owned"
+  | "not_existing";
 
 // spotifyConnect callable (admin of the stake). Request: { action, stakeId, ... }.
 export type SpotifyConnectRequest =

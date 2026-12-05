@@ -4,6 +4,7 @@ import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { ProgramAgendaMark } from "@/components/activities/ProgramAgendaMark";
 import {
   PlaylistManageModal,
+  PlaylistSourceBlock,
   SpotifyBlock,
   useSpotifyConnection,
 } from "@/components/admin/moments/PlaylistAdmin";
@@ -768,6 +769,25 @@ export function MomentsAdminTab({
                   <span className="moments-hint">
                     {PLAYLIST.finestraProposteDefault}
                   </span>
+                  <PlaylistSourceBlock
+                    key={currentEditorMoment?.id ?? "new"}
+                    stakeId={stakeId}
+                    activityId={activityId}
+                    moment={currentEditorMoment}
+                    revision={editor.revision}
+                    connected={spotify.connection?.status === "connected"}
+                    disabled={busy || uncertain}
+                    onChanged={(result) => {
+                      // Only the playlist changed on the server: the form keeps
+                      // the admin's edits, the next save uses the new revision.
+                      setEditor((previous) =>
+                        previous ? { ...previous, revision: result.revision } : previous,
+                      );
+                      void load().catch(() => {
+                        if (mounted.current) setError(MOMENTI.salvatoDaRicaricare);
+                      });
+                    }}
+                  />
                 </div>
               ) : null}
               <details>
