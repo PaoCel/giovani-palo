@@ -3,6 +3,7 @@
 // Contract: docs/PLAYLIST_SPOTIFY.md. All I/O goes through the injected fetch.
 const { defineSecret } = require("firebase-functions/params");
 const { createCipheriv, createDecipheriv, randomBytes } = require("node:crypto");
+const { isEmulatorRuntime } = require("./config");
 
 const SPOTIFY_CLIENT_SECRET = defineSecret("SPOTIFY_CLIENT_SECRET");
 const SPOTIFY_TOKEN_KEY = defineSecret("SPOTIFY_TOKEN_KEY");
@@ -12,6 +13,22 @@ const DEFAULT_CLIENT_ID = "2640d69c80e645efae20e3d9f0cba856";
 const API_BASE = "https://api.spotify.com/v1";
 const TOKEN_URL = "https://accounts.spotify.com/api/token";
 const AUTHORIZE_URL = "https://accounts.spotify.com/authorize";
+// QA only: a fake Spotify on the loopback (tools/qa-playlist). Honoured solely
+// when the functions run in the emulator AND the URL is http://127.0.0.1:<port>;
+// in any other runtime the real endpoints are used, whatever the env says.
+const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}(?:\/[A-Za-z0-9._~/-]*)?$/u;
+function resolveSpotifyEndpoints(env = process.env) {
+  const pick = (name, fallback) => {
+    if (!isEmulatorRuntime(env)) return fallback;
+    const raw = String(env[name] || "").trim().replace(/\/+$/u, "");
+    return LOOPBACK_URL.test(raw) ? raw : fallback;
+  };
+  return {
+    apiBase: pick("SPOTIFY_API_BASE", API_BASE),
+    tokenUrl: pick("SPOTIFY_TOKEN_URL", TOKEN_URL),
+    authorizeUrl: pick("SPOTIFY_AUTHORIZE_URL", AUTHORIZE_URL),
+  };
+}
 const TIMEOUT_MS = 10000;
 const SEARCH_CACHE_MS = 10 * 60 * 1000;
 const COVER_CACHE_MS = 10 * 60 * 1000;
@@ -143,6 +160,10 @@ function createSpotifyService({
   timeoutMs = TIMEOUT_MS,
 } = {}) {
   const now = () => clock().getTime();
+  const endpoints = resolveSpotifyEndpoints();
+  const API_BASE = endpoints.apiBase;
+  const TOKEN_URL = endpoints.tokenUrl;
+  const AUTHORIZE_URL = endpoints.authorizeUrl;
   let appToken = null; // client-credentials, for search only
   let appTokenInflight = null;
   const searchCache = new Map();
@@ -428,6 +449,7 @@ module.exports = {
   DEFAULT_CLIENT_ID,
   SpotifyError,
   classifyResponse,
+  resolveSpotifyEndpoints,
   encryptToken,
   decryptToken,
   mapTrack,
