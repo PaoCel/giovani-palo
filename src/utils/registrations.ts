@@ -7,6 +7,7 @@ import type {
 } from "@/types";
 import { isMinorBirthDate } from "@/utils/age";
 import { getGenderRoleCategoryLabel } from "@/utils/profile";
+import { transportNeedsHelp } from "@/utils/transport";
 import {
   normalizeStandardFieldKeys,
   visibleStandardFieldDefinitions,
@@ -107,9 +108,14 @@ export function getRegistrationHighlights(
   const transportMode = getStringAnswer(registration, "transportMode").toLowerCase();
   const highlights: RegistrationHighlight[] = [];
 
-  if (!transportMode || transportMode === "da definire") {
+  if (!transportMode || transportMode === "da definire" || transportMode === "non lo so ancora") {
     highlights.push({
       label: "Trasporto da definire",
+      tone: "warning",
+    });
+  } else if (transportNeedsHelp(transportMode)) {
+    highlights.push({
+      label: "Serve un passaggio",
       tone: "warning",
     });
   }

@@ -9,6 +9,7 @@ import {
   getPhotoConsentBadges,
   isParentAuthorizationAuthorized,
 } from "@/utils/parentAuthorization";
+import { transportNeedsHelp } from "@/utils/transport";
 
 export interface UnitActivityStats {
   total: number;
@@ -33,8 +34,7 @@ function computeStats(registrations: Registration[], event?: Event | null): Unit
   const requiresParentAuthorization = Boolean(event?.requiresParentAuthorization);
 
   for (const r of registrations) {
-    const transport = typeof r.answers.transportMode === "string" ? r.answers.transportMode : "";
-    if (!transport || transport === "Da definire" || transport === "Passaggio") {
+    if (transportNeedsHelp(r.answers.transportMode)) {
       needsTransport++;
     }
     // Minori e firme del genitore: conta la scelta del genitore (sì e no sono

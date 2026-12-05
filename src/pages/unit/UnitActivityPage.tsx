@@ -48,6 +48,7 @@ import {
   getRegistrationStatusTone,
 } from "@/utils/registrations";
 import { DEFAULT_STAKE_ID } from "@/config/app";
+import { transportNeedsHelp } from "@/utils/transport";
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString("it-IT", {
@@ -79,7 +80,7 @@ function TransportBadge({
       ? registration.answers.transportMode
       : "";
 
-  const needsHelp = !mode || mode === "Da definire" || mode === "Passaggio";
+  const needsHelp = transportNeedsHelp(mode);
 
   if (!needsHelp) {
     return (
@@ -552,8 +553,7 @@ export function UnitActivityPage() {
   const effectiveNeedsTransport = useMemo(
     () =>
       data.registrations.filter((r) => {
-        const t = typeof r.answers.transportMode === "string" ? r.answers.transportMode : "";
-        return (!t || t === "Da definire" || t === "Passaggio") && !resolvedSet.has(r.id);
+        return transportNeedsHelp(r.answers.transportMode) && !resolvedSet.has(r.id);
       }).length,
     [data.registrations, resolvedSet],
   );
