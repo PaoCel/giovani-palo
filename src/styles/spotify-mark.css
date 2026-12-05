@@ -1,0 +1,23 @@
+/* Marchio Spotify: caricato dal componente, vale ovunque compaia. */
+.sp-attr {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--pl-muted, var(--muted));
+  padding: 4px 0;
+}
+.sp-attr__logo {
+  display: block;
+  flex-shrink: 0;
+  width: 78px;
+  height: auto;
+  min-width: 70px;
+}
+.sp-icon {
+  display: block;
+  flex-shrink: 0;
+}

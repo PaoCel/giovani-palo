@@ -131,15 +131,27 @@ test("link e copertine: solo indirizzi di Spotify, costruiti dall'id", () => {
     assert.equal(safePlaylistUrl(bad), null);
   assert.equal(safeCoverUrl("https://i.scdn.co/image/x"), "https://i.scdn.co/image/x");
   assert.equal(safeCoverUrl("javascript:x"), null);
+  assert.equal(safeCoverUrl("https://evil.example/x.jpg"), null);
+  assert.equal(safeCoverUrl("http://i.scdn.co/image/x"), null);
+  assert.equal(safeCoverUrl("http://127.0.0.1:8790/img/a.svg"), null);
+  assert.equal(safeCoverUrl("http://127.0.0.1:8790/img/a.svg", true), "http://127.0.0.1:8790/img/a.svg");
+  assert.equal(safeCoverUrl("http://localhost:8790/img/a.svg", true), null);
   assert.equal(isSpotifyAuthorizeUrl("https://accounts.spotify.com/authorize?x=1"), true);
   assert.equal(isSpotifyAuthorizeUrl("https://accounts.spotify.com.evil.io/a"), false);
+  assert.equal(isSpotifyAuthorizeUrl("http://127.0.0.1:8790/authorize"), false);
+  assert.equal(isSpotifyAuthorizeUrl("http://127.0.0.1:8790/authorize", true), true);
+  assert.equal(isSpotifyAuthorizeUrl("http://localhost:8790/authorize", true), false);
 });
 
-test("mosaico: quattro riquadri, i mancanti restano segnaposto", () => {
-  const cover = { small: null, large: "https://i.scdn.co/a" };
-  assert.deepEqual(mosaicCovers([{ cover }, { cover: null }]), [cover, null, null, null]);
-  assert.equal(mosaicCovers(Array.from({ length: 9 }, () => ({ cover }))).length, 4);
-  assert.equal(mosaicCovers([]).length, 4);
+test("mosaico: quattro album diversi, altrimenti la prima copertina da sola", () => {
+  const c = (id) => ({ small: null, large: `https://i.scdn.co/${id}` });
+  assert.deepEqual(mosaicCovers([{ cover: c("a") }, { cover: null }]), [c("a")]);
+  assert.deepEqual(mosaicCovers(Array.from({ length: 9 }, () => ({ cover: c("a") }))), [c("a")]);
+  assert.deepEqual(mosaicCovers([]), [null]);
+  assert.deepEqual(
+    mosaicCovers(["a", "a", "b", "c", "b", "d", "e"].map((id) => ({ cover: c(id) }))),
+    [c("a"), c("b"), c("c"), c("d")],
+  );
 });
 
 test("durata totale: minuti arrotondati, ore sopra i 60", () => {

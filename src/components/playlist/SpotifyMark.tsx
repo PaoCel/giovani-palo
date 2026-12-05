@@ -4,6 +4,7 @@ import fullWhite from "@/assets/spotify/Full_Logo_White_RGB.svg";
 import iconBlack from "@/assets/spotify/Primary_Logo_Black_RGB.svg";
 import iconGreen from "@/assets/spotify/Primary_Logo_Green_RGB.svg";
 import iconWhite from "@/assets/spotify/Primary_Logo_White_RGB.svg";
+import "@/styles/spotify-mark.css";
 
 // Marchio ufficiale di Spotify, mai ridisegnato (design guidelines): verde solo
 // su bianco o nero puri, nero su fondi chiari colorati, bianco su fondi scuri.
@@ -32,7 +33,7 @@ export function SpotifyAttribution({
 }) {
   return (
     <span className={`sp-attr ${className}`.trim()}>
-      <span className="sp-attr__with">{label}</span>
+      {label ? <span className="sp-attr__with">{label}</span> : null}
       <img
         className="sp-attr__logo"
         src={FULL[tone]}

@@ -120,20 +120,46 @@ export function safePlaylistUrl(url: string | null | undefined) {
 }
 
 /** Solo indirizzi https: le copertine arrivano da Spotify ma non ci si fida. */
-export function safeCoverUrl(url: string | null | undefined) {
+// Spotify image CDNs (album art). Anything else is dropped: covers are
+// rendered as <img src>, so the host list is the guard.
+const SPOTIFY_IMAGE_HOSTS = /^(i\.scdn\.co|mosaic\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com)$/u;
+
+export function safeCoverUrl(
+  url: string | null | undefined,
+  allowLoopback = false,
+) {
   if (!url) return null;
   try {
-    return new URL(url).protocol === "https:" ? url : null;
+    const parsed = new URL(url);
+    if (parsed.protocol === "https:" && SPOTIFY_IMAGE_HOSTS.test(parsed.hostname))
+      return url;
+    // QA against the emulators: the fake Spotify serves covers on loopback.
+    if (allowLoopback && parsed.protocol === "http:" && parsed.hostname === "127.0.0.1")
+      return url;
+    return null;
   } catch {
     return null;
   }
 }
 
-/** Le copertine del mosaico: le prime quattro canzoni, una per ogni riquadro. */
-export function mosaicCovers(songs: readonly PlaylistSong[]): (SongCover | null)[] {
-  const covers = songs.slice(0, 4).map((song) => song.cover);
-  while (covers.length < 4) covers.push(null);
-  return covers;
+/**
+ * Copertina della playlist, come su Spotify: quattro copertine diverse (album
+ * diversi) nell'ordine dei brani; con meno di quattro, la prima da sola.
+ * Restituisce 4 elementi (mosaico) oppure 1 (copertina singola, anche null).
+ */
+export function mosaicCovers(
+  songs: readonly Pick<PlaylistSong, "cover">[],
+): (SongCover | null)[] {
+  const seen = new Set<string>();
+  const distinct: SongCover[] = [];
+  for (const song of songs) {
+    const key = song.cover?.large;
+    if (!song.cover || !key || seen.has(key)) continue;
+    seen.add(key);
+    distinct.push(song.cover);
+    if (distinct.length === 4) return distinct;
+  }
+  return [distinct[0] ?? null];
 }
 
 // ---------------------------------------------------------------------------
@@ -345,10 +371,13 @@ export function writeSpotifyReturn(
 }
 
 /** Solo la pagina di consenso di Spotify: il server la dà, ma si controlla. */
-export function isSpotifyAuthorizeUrl(url: string) {
+export function isSpotifyAuthorizeUrl(url: string, allowLoopback = false) {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" && parsed.hostname === "accounts.spotify.com";
+    if (parsed.protocol === "https:" && parsed.hostname === "accounts.spotify.com")
+      return true;
+    // QA against the emulators: the fake Spotify authorizes on loopback.
+    return allowLoopback && parsed.protocol === "http:" && parsed.hostname === "127.0.0.1";
   } catch {
     return false;
   }

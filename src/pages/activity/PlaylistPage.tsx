@@ -187,6 +187,9 @@ function PlaylistContent({
     return [...ids].sort().join(",");
   }, [view]);
   const coversLoadedFor = useRef("");
+  const coverAttempts = useRef(0);
+  const coverRetry = useRef<number | undefined>(undefined);
+  const [coverTick, setCoverTick] = useState(0);
   useEffect(() => {
     if (!trackKey || coversLoadedFor.current === trackKey) return;
     coversLoadedFor.current = trackKey;
@@ -199,17 +202,31 @@ function PlaylistContent({
         );
         if (!mounted.current) return;
         const found: Record<string, SongCoverData | null> = {};
+        let missing = false;
         for (const song of withCovers.songs)
           if (song.cover) found[song.trackId] = song.cover;
+          else missing = true;
         for (const entry of withCovers.mine)
           if (entry.trackId && entry.cover) found[entry.trackId] = entry.cover;
+          else if (entry.trackId) missing = true;
         setCovers((previous) => ({ ...previous, ...found }));
+        // Budget di 1,5 s scaduto su qualche brano: ritenta, al massimo 3 volte.
+        if (missing) retryCovers();
+        else coverAttempts.current = 0;
       } catch {
-        // Senza copertine resta il segnaposto; riprova al prossimo cambio.
-        coversLoadedFor.current = "";
+        retryCovers();
       }
     })();
-  }, [trackKey, stakeId, activityId, momentId]);
+    function retryCovers() {
+      if (coverAttempts.current >= 3) return;
+      coverAttempts.current++;
+      coverRetry.current = window.setTimeout(() => {
+        coversLoadedFor.current = "";
+        setCoverTick((tick) => tick + 1);
+      }, 2000 * coverAttempts.current);
+    }
+  }, [trackKey, coverTick, stakeId, activityId, momentId]);
+  useEffect(() => () => window.clearTimeout(coverRetry.current), []);
   const coverOf = (trackId: string | null, own: SongCoverData | null) =>
     (trackId ? covers[trackId] : null) ?? own;
 
@@ -526,9 +543,18 @@ function PlaylistContent({
           </button>
         </header>
 
-        <div className="pl-mosaic" aria-hidden="true">
+        <div
+          className={`pl-mosaic${mosaic.length === 1 ? " pl-mosaic--single" : ""}`}
+          aria-hidden="true"
+        >
           {mosaic.map((cover, index) => (
-            <SongCover key={index} cover={cover} size={100} eager className="pl-mosaic__cell" />
+            <SongCover
+              key={index}
+              cover={cover}
+              size={mosaic.length === 1 ? 200 : 100}
+              eager
+              className="pl-mosaic__cell"
+            />
           ))}
         </div>
 
@@ -622,8 +648,10 @@ function PlaylistContent({
         ) : (
           <ol className="pl-tracks">
             {songs.map((song, index) => {
-              const own = song.mine.length > 0;
+              // "Tua" solo per la persona scelta: il genitore vede le
+              // proposte del figlio selezionato, non di tutti.
               const ownForPerson = song.mine.includes(personId);
+              const own = ownForPerson;
               return (
                 <li className="pl-track" key={song.trackId}>
                   <span className="pl-track__n" aria-hidden="true">
@@ -650,7 +678,7 @@ function PlaylistContent({
                     </p>
                   </div>
                   {song.supporters > 1 ? (
-                    <span className="pl-track__count">+{song.supporters - 1}</span>
+                    <span className="pl-track__count">+{song.supporters}</span>
                   ) : null}
                   <button
                     type="button"

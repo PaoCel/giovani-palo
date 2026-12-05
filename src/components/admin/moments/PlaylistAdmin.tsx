@@ -31,6 +31,8 @@ import {
   writeSpotifyReturn,
   type SongAdminAction,
 } from "@/utils/playlistLogic";
+import { useLocalEmulators } from "@/services/firebase/config";
+import "@/styles/playlist.css";
 
 // ---------------------------------------------------------------------------
 // Collegamento a Spotify
@@ -93,7 +95,7 @@ export function SpotifyBlock({
     setProblem(null);
     try {
       const response = await spotifyConnectService.start(stakeId);
-      if (!isSpotifyAuthorizeUrl(response.authorizeUrl))
+      if (!isSpotifyAuthorizeUrl(response.authorizeUrl, useLocalEmulators))
         throw new Error(PLAYLIST.spotifyErroreAvvio);
       writeSpotifyReturn(sessionStorage, response.state, returnPath, Date.now());
       window.location.assign(response.authorizeUrl);
@@ -121,7 +123,7 @@ export function SpotifyBlock({
     <section className="pl-admin__box" aria-label={PLAYLIST.spotifyTitolo}>
       <div className="pl-admin__row">
         <div>
-          <SpotifyAttribution tone="black" label={PLAYLIST.spotifyTitolo} />
+          <SpotifyAttribution tone="black" label="" />
           <p className="moments-hint">
             {loading
               ? PLAYLIST.spotifyCaricamento
@@ -129,9 +131,11 @@ export function SpotifyBlock({
                 ? fillCopy(PLAYLIST.spotifyCollegatoCome, {
                     nome: connection?.accountName ?? "",
                   })
-                : status === "expired" || status === "disconnected"
+                : status === "expired"
                   ? PLAYLIST.spotifyScaduto
-                  : PLAYLIST.spotifyCollegaPerPubblicare}
+                  : status === "disconnected"
+                    ? PLAYLIST.spotifyScollegato
+                    : PLAYLIST.spotifyCollegaPerPubblicare}
           </p>
         </div>
         {!loading && connected ? (
@@ -269,6 +273,23 @@ export function PlaylistManageModal({
       sequence.current++;
     };
   }, [load]);
+
+  // Il worker allinea Spotify qualche secondo dopo l'azione: finché resta
+  // qualcosa da sincronizzare si rilegge, così il banner non resta vecchio.
+  const pendingSync = view?.sync.toSync ?? 0;
+  const syncPolls = useRef(0);
+  useEffect(() => {
+    if (pendingSync === 0) {
+      syncPolls.current = 0;
+      return;
+    }
+    if (syncPolls.current >= 20) return;
+    const timer = window.setTimeout(() => {
+      syncPolls.current++;
+      if (!working.current) void load();
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [pendingSync, view, load]);
 
   function say(message: string, undo?: () => void) {
     setToast({
@@ -695,7 +716,13 @@ export function PlaylistManageModal({
               </button>
             </div>
             {playlistUrl ? (
-              <a href={playlistUrl} target="_blank" rel="noopener noreferrer" className="moments-hint">
+              <a
+                href={playlistUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pl-listen pl-listen--admin"
+              >
+                <SpotifyIcon tone="white" size={22} />
                 {PLAYLIST.ascoltaSuSpotify}
               </a>
             ) : null}
@@ -769,6 +796,7 @@ function MatchSheet({
         setSearched(true);
       } catch (failure) {
         if (mine !== sequence.current) return;
+        setResults([]);
         setError(
           errorReason(failure) === "spotify-unavailable"
             ? PLAYLIST.spotifyNonRisponde
@@ -861,6 +889,7 @@ function MatchSheet({
             </li>
           ))}
         </ul>
+        {results.length ? <SpotifyAttribution tone="black" label={PLAYLIST.con} /> : null}
       </div>
     </AppModal>
   );

@@ -14,6 +14,7 @@ import { getAdminActionError } from "@/utils/adminErrors";
 import { formatDateTime } from "@/utils/formatters";
 import { ProgramAgendaMark } from "./ProgramAgendaMark";
 import { SpotifyAttribution } from "@/components/playlist/SpotifyMark";
+import { PlaylistMark } from "@/components/playlist/PlaylistMark";
 import "@/styles/activity-program.css";
 
 const time = (value: string) =>
@@ -267,10 +268,11 @@ function ProgramContent({
               {showDay ? <h3>{heading}</h3> : null}
               <article className="moment-card moment-card--signup moment-card--playlist">
                 <div className="moment-card__title">
-                  <span className="moment-card__time">
-                    {time(moment.startsAt)}
-                  </span>
+                  <PlaylistMark className="moments-mark moments-mark--card" />
                   <div className="moment-card__body">
+                    <span className="moment-card__time">
+                      {time(moment.startsAt)}
+                    </span>
                     <h4>{moment.title}</h4>
                     <p className="moments-hint">
                       {songs === 0
@@ -285,10 +287,10 @@ function ProgramContent({
                           })
                         : PLAYLIST.cardChiusa}
                     </p>
+                    <SpotifyAttribution tone="black" label={PLAYLIST.con} />
                   </div>
                 </div>
                 {moment.description ? <p>{moment.description}</p> : null}
-                <SpotifyAttribution tone="black" label={PLAYLIST.con} />
                 <Link
                   className="button button--primary"
                   to={`/activities/${activityId}/playlist/${moment.id}`}

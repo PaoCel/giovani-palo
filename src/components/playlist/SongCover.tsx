@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SongCover as SongCoverData } from "@/types/moments";
 import { safeCoverUrl } from "@/utils/playlistLogic";
+import { useLocalEmulators } from "@/services/firebase/config";
 import { PlaylistIcon } from "./PlaylistIcons";
 
 /**
@@ -20,8 +21,8 @@ export function SongCover({
   eager?: boolean;
   className?: string;
 }) {
-  const small = safeCoverUrl(cover?.small);
-  const large = safeCoverUrl(cover?.large);
+  const small = safeCoverUrl(cover?.small, useLocalEmulators);
+  const large = safeCoverUrl(cover?.large, useLocalEmulators);
   // Sotto i 100 px basta la copertina da 64; sopra serve quella da 300.
   const url = size <= 100 ? (small ?? large) : (large ?? small);
   const [failed, setFailed] = useState(false);

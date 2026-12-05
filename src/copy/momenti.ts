@@ -213,6 +213,7 @@ export const PLAYLIST = {
   spotifyCollegatoCome: "Collegato come {nome}",
   spotifyScollega: "Scollega",
   spotifyScaduto: "Collegamento scaduto",
+  spotifyScollegato: "Spotify scollegato: le playlist non si aggiornano.",
   spotifyRicollega: "Ricollega Spotify",
   spotifyScadenzaVicina:
     "Il collegamento scade tra poco: ricollega Spotify entro {data}.",
@@ -227,8 +228,10 @@ export const PLAYLIST = {
   pubblicaSpento: "Collega Spotify per pubblicare.",
   // Admin: candidato
   candidatoTitolo: "Cambiare account Spotify?",
-  candidatoCorpo: "Collegato come {nuovo}. Vuoi sostituire {vecchio}?",
-  candidatoCorpoSenzaNome: "Collegato come {nuovo}. Vuoi sostituire l'account di prima?",
+  candidatoCorpo:
+    "Al posto di {vecchio} useremo {nuovo} e le playlist ripartiranno su questo account.",
+  candidatoCorpoSenzaNome:
+    "Al posto dell'account di prima useremo {nuovo} e le playlist ripartiranno su questo account.",
   sostituisci: "Sostituisci",
   // Admin: banner
   bannerQuota: "Spotify ha raggiunto il limite di richieste: riprova tra un'ora.",

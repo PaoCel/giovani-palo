@@ -14,7 +14,7 @@ import {
 } from "@/utils/playlistLogic";
 import { PlaylistIcon } from "./PlaylistIcons";
 import { SongCover } from "./SongCover";
-import { SpotifyIcon } from "./SpotifyMark";
+import { SpotifyAttribution, SpotifyIcon } from "./SpotifyMark";
 
 const DEBOUNCE_MS = 400;
 const MIN_CHARS = 2;
@@ -87,6 +87,11 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
       setSearched(true);
     } catch (searchError) {
       if (!mounted.current || mine !== sequence.current) return;
+      // Risultati di un'altra ricerca non restano sotto l'errore.
+      if (nextPage === 0) {
+        setResults([]);
+        setHasMore(false);
+      }
       const reason = errorReason(searchError);
       setError(
         reason === "spotify-unavailable"
@@ -150,6 +155,14 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
       onClose={props.onClose}
     >
       <div className="pl-sheet__stack">
+        {cap.label ? (
+          <p className="pl-sheet__count" aria-live="polite">
+            {fillCopy(PLAYLIST.quanteDelTetto, {
+              used: String(cap.used),
+              limit: String(cap.limit ?? ""),
+            })}
+          </p>
+        ) : null}
         {mode === "search" ? (
           <>
             <label className="pl-search" htmlFor={inputId}>
@@ -258,6 +271,9 @@ export function PlaylistSearchSheet(props: SearchSheetProps) {
                   );
                 })}
               </ul>
+            ) : null}
+            {results.length ? (
+              <SpotifyAttribution tone={tone} label={PLAYLIST.con} />
             ) : null}
             {hasMore && !loading && page === 0 ? (
               <button

@@ -91,6 +91,18 @@
   gap: 0.5rem;
   flex: 1;
 }
+.moments-mark--card {
+  width: 64px;
+  height: 64px;
+}
+.moment-card--playlist .moment-card__time {
+  line-height: 1.2;
+  min-width: 0;
+}
+.moment-card--playlist > .button {
+  width: 100%;
+  min-height: 48px;
+}
 .moment-card__actions {
   display: flex;
   gap: 0.55rem;
