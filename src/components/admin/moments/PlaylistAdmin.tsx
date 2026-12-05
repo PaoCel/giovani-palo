@@ -1,0 +1,783 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AppModal } from "@/components/AppModal";
+import { ConfirmSheet } from "@/components/ConfirmSheet";
+import { SongCover } from "@/components/playlist/SongCover";
+import { SpotifyAttribution } from "@/components/playlist/SpotifyMark";
+import { UndoToast, type UndoToastState } from "@/components/playlist/UndoToast";
+import { MOMENTI, PLAYLIST } from "@/copy/momenti";
+import { fillCopy } from "@/copy/parole";
+import {
+  playlistService,
+  spotifyConnectService,
+} from "@/services/firestore/playlistService";
+import type {
+  ActivityMoment,
+  ManageRequest,
+  ManageSong,
+  PlaylistManageView,
+  SpotifyConnection,
+} from "@/types/moments";
+import { getAdminActionError } from "@/utils/adminErrors";
+import { formatDateTime } from "@/utils/formatters";
+import {
+  artistsLine,
+  inverseSongAction,
+  isSpotifyAuthorizeUrl,
+  parseSpotifyTrackId,
+  safePlaylistUrl,
+  spotifySearchUrl,
+  writeSpotifyReturn,
+  type SongAdminAction,
+} from "@/utils/playlistLogic";
+
+// ---------------------------------------------------------------------------
+// Collegamento a Spotify
+// ---------------------------------------------------------------------------
+
+export function useSpotifyConnection(stakeId: string, enabled = true) {
+  const [connection, setConnection] = useState<SpotifyConnection | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(enabled);
+  const mounted = useRef(true);
+  const sequence = useRef(0);
+  const reload = useCallback(async () => {
+    const mine = ++sequence.current;
+    try {
+      const response = await spotifyConnectService.status(stakeId);
+      if (!mounted.current || mine !== sequence.current) return;
+      setConnection(response.connection);
+      setError(null);
+    } catch (failure) {
+      if (!mounted.current || mine !== sequence.current) return;
+      setError(getAdminActionError(failure, PLAYLIST.spotifyErroreAvvio));
+    } finally {
+      if (mounted.current && mine === sequence.current) setLoading(false);
+    }
+  }, [stakeId]);
+  useEffect(() => {
+    mounted.current = true;
+    if (enabled) void reload();
+    return () => {
+      mounted.current = false;
+      sequence.current++;
+    };
+  }, [reload, enabled]);
+  return { connection, setConnection, error, loading, reload };
+}
+
+/** Collega Spotify / Collegato come X · Scollega / Collegamento scaduto. */
+export function SpotifyBlock({
+  stakeId,
+  returnPath,
+  state,
+  disabled,
+}: {
+  stakeId: string;
+  /** Dove tornare dopo il consenso, per esempio `/admin/events/ID?tab=program`. */
+  returnPath: string;
+  state: ReturnType<typeof useSpotifyConnection>;
+  disabled?: boolean;
+}) {
+  const { connection, setConnection, error, loading } = state;
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+  const status = connection?.status ?? "none";
+  const connected = status === "connected";
+
+  async function connect() {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      const response = await spotifyConnectService.start(stakeId);
+      if (!isSpotifyAuthorizeUrl(response.authorizeUrl))
+        throw new Error(PLAYLIST.spotifyErroreAvvio);
+      writeSpotifyReturn(sessionStorage, response.state, returnPath, Date.now());
+      window.location.assign(response.authorizeUrl);
+    } catch (failure) {
+      setProblem(getAdminActionError(failure, PLAYLIST.spotifyErroreAvvio));
+      setBusy(false);
+    }
+  }
+  async function run(
+    call: () => Promise<{ connection: SpotifyConnection }>,
+  ) {
+    setBusy(true);
+    setProblem(null);
+    try {
+      setConnection((await call()).connection);
+      setConfirmDisconnect(false);
+    } catch (failure) {
+      setProblem(getAdminActionError(failure, MOMENTI.erroreAzione));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="pl-admin__box" aria-label={PLAYLIST.spotifyTitolo}>
+      <div className="pl-admin__row">
+        <div>
+          <SpotifyAttribution tone="black" label={PLAYLIST.spotifyTitolo} />
+          <p className="moments-hint">
+            {loading
+              ? PLAYLIST.spotifyCaricamento
+              : connected
+                ? fillCopy(PLAYLIST.spotifyCollegatoCome, {
+                    nome: connection?.accountName ?? "",
+                  })
+                : status === "expired" || status === "disconnected"
+                  ? PLAYLIST.spotifyScaduto
+                  : PLAYLIST.spotifyCollegaPerPubblicare}
+          </p>
+        </div>
+        {!loading && connected ? (
+          <button
+            type="button"
+            className="button button--ghost button--small"
+            disabled={busy || disabled}
+            onClick={() => setConfirmDisconnect(true)}
+          >
+            {PLAYLIST.spotifyScollega}
+          </button>
+        ) : !loading ? (
+          <button
+            type="button"
+            className="button button--primary button--small"
+            disabled={busy || disabled}
+            onClick={() => void connect()}
+          >
+            {busy
+              ? PLAYLIST.spotifyReindirizzo
+              : status === "expired" || status === "disconnected"
+                ? PLAYLIST.spotifyRicollega
+                : PLAYLIST.spotifyCollega}
+          </button>
+        ) : null}
+      </div>
+      {connected && connection?.expiryWarning && connection.expiresAt ? (
+        <p className="notice notice--warning" role="status">
+          {fillCopy(PLAYLIST.spotifyScadenzaVicina, {
+            data: formatDateTime(connection.expiresAt),
+          })}
+        </p>
+      ) : null}
+      {connected ? (
+        <p className="moments-hint">{PLAYLIST.spotifyGestioneNota}</p>
+      ) : null}
+      {error || problem ? (
+        <p className="notice notice--warning" role="alert">
+          {problem ?? error}
+        </p>
+      ) : null}
+      {confirmDisconnect ? (
+        <ConfirmSheet
+          title={PLAYLIST.spotifyScollegaTitolo}
+          body={PLAYLIST.spotifyScollegaCorpo}
+          cancelLabel={PLAYLIST.spotifyTieni}
+          confirmLabel={PLAYLIST.spotifyScollegaConferma}
+          tone="danger"
+          busy={busy}
+          error={problem}
+          onCancel={() => {
+            if (!busy) setConfirmDisconnect(false);
+          }}
+          onConfirm={() => void run(() => spotifyConnectService.disconnect(stakeId))}
+        />
+      ) : null}
+      {connection?.candidate ? (
+        <ConfirmSheet
+          title={PLAYLIST.candidatoTitolo}
+          body={
+            connection.accountName
+              ? fillCopy(PLAYLIST.candidatoCorpo, {
+                  nuovo: connection.candidate.accountName,
+                  vecchio: connection.accountName,
+                })
+              : fillCopy(PLAYLIST.candidatoCorpoSenzaNome, {
+                  nuovo: connection.candidate.accountName,
+                })
+          }
+          cancelLabel={MOMENTI.annulla}
+          confirmLabel={PLAYLIST.sostituisci}
+          busy={busy}
+          error={problem}
+          onCancel={() => {
+            if (!busy)
+              void run(() => spotifyConnectService.cancelCandidate(stakeId));
+          }}
+          onConfirm={() =>
+            void run(() => spotifyConnectService.confirmCandidate(stakeId))
+          }
+        />
+      ) : null}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Gestisci: quattro schede
+// ---------------------------------------------------------------------------
+
+type Tab = "playlist" | "pending" | "rejected" | "removed";
+
+export function PlaylistManageModal({
+  stakeId,
+  activityId,
+  moment,
+  returnPath,
+  onClose,
+}: {
+  stakeId: string;
+  activityId: string;
+  moment: ActivityMoment;
+  returnPath: string;
+  onClose: () => void;
+}) {
+  const [view, setView] = useState<PlaylistManageView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>("playlist");
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<UndoToastState | null>(null);
+  const [match, setMatch] = useState<ManageRequest | null>(null);
+  const mounted = useRef(true);
+  const sequence = useRef(0);
+  const working = useRef(false);
+  const toastId = useRef(0);
+  const connectionState = useSpotifyConnection(stakeId);
+
+  const load = useCallback(async () => {
+    const mine = ++sequence.current;
+    try {
+      const next = await playlistService.manage(stakeId, activityId, moment.id);
+      if (!mounted.current || mine !== sequence.current) return;
+      setView(next);
+      setError(null);
+    } catch (failure) {
+      if (mounted.current && mine === sequence.current)
+        setError(getAdminActionError(failure, PLAYLIST.erroreCaricaGestione));
+    }
+  }, [stakeId, activityId, moment.id]);
+  useEffect(() => {
+    mounted.current = true;
+    void load();
+    return () => {
+      mounted.current = false;
+      sequence.current++;
+    };
+  }, [load]);
+
+  function say(message: string, undo?: () => void) {
+    setToast({
+      id: ++toastId.current,
+      message,
+      kind: undo ? "undo" : "info",
+      undo,
+    });
+  }
+
+  /** Una azione alla volta; poi si rilegge il server (verità) e si mostra Annulla. */
+  async function act(
+    call: (requestId: string) => Promise<void>,
+    message: string,
+    inverse: (() => void) | null,
+  ) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await call(crypto.randomUUID());
+      if (!mounted.current) return;
+      await load();
+      say(message, inverse ?? undefined);
+    } catch (failure) {
+      if (!mounted.current) return;
+      const code = String((failure as { code?: string }).code ?? "");
+      setError(
+        code.includes("aborted") || code.includes("failed-precondition")
+          ? `${PLAYLIST.erroreCambiataAdmin}`
+          : getAdminActionError(failure, PLAYLIST.erroreGestione),
+      );
+      await load();
+    } finally {
+      working.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  const SONG_TOAST: Record<SongAdminAction, string> = {
+    approve: PLAYLIST.toastApprovata,
+    reject: PLAYLIST.toastRifiutata,
+    remove: PLAYLIST.toastRimossa,
+    restore: PLAYLIST.toastRipristinata,
+    backToPending: PLAYLIST.toastRiportata,
+  };
+
+  function songAction(song: ManageSong, action: SongAdminAction, silent = false) {
+    void act(
+      async (requestId) => {
+        const result = await playlistService.songAction(stakeId, activityId, {
+          action,
+          momentId: moment.id,
+          trackId: song.trackId,
+          expectedRevision: song.revision,
+          requestId,
+        });
+        // L'inverso lavora sulla revisione di dopo.
+        undoSong.current = { ...song, revision: result.revision };
+      },
+      silent ? PLAYLIST.toastAnnullato : SONG_TOAST[action],
+      silent
+        ? null
+        : () => {
+            const base = undoSong.current;
+            if (!base) return;
+            setToast(null);
+            songAction(base, inverseSongAction(action, song.decision), true);
+          },
+    );
+  }
+  const undoSong = useRef<ManageSong | null>(null);
+
+  function requestAction(
+    request: ManageRequest,
+    action: "dismissRequest" | "reopenRequest" | "unmatchRequest",
+    message: string,
+    inverseAction: "dismissRequest" | "reopenRequest" | "match" | null,
+    trackId?: string,
+  ) {
+    void act(
+      async (requestId) => {
+        const result = await playlistService.requestAction(stakeId, activityId, {
+          action,
+          momentId: moment.id,
+          entryId: request.entryId,
+          expectedRevision: request.revision,
+          requestId,
+        });
+        undoRequest.current = { ...request, revision: result.revision };
+      },
+      message,
+      inverseAction
+        ? () => {
+            const base = undoRequest.current;
+            if (!base) return;
+            setToast(null);
+            if (inverseAction === "match") {
+              if (trackId) void matchRequest(base, trackId, true);
+            } else
+              requestAction(base, inverseAction, PLAYLIST.toastAnnullato, null);
+          }
+        : null,
+    );
+  }
+  const undoRequest = useRef<ManageRequest | null>(null);
+
+  async function matchRequest(request: ManageRequest, trackId: string, silent = false) {
+    await act(
+      async (requestId) => {
+        const result = await playlistService.matchRequest(stakeId, activityId, {
+          momentId: moment.id,
+          entryId: request.entryId,
+          trackId,
+          expectedRevision: request.revision,
+          requestId,
+        });
+        undoRequest.current = { ...request, revision: result.revision };
+      },
+      silent ? PLAYLIST.toastAnnullato : PLAYLIST.toastTrovata,
+      silent
+        ? null
+        : () => {
+            const base = undoRequest.current;
+            if (!base) return;
+            setToast(null);
+            requestAction(base, "unmatchRequest", PLAYLIST.toastAnnullato, null);
+          },
+    );
+    setMatch(null);
+  }
+
+  function setOpen(open: boolean) {
+    void act(
+      (requestId) =>
+        playlistService.setOpenToParticipants(
+          stakeId,
+          activityId,
+          moment.id,
+          open,
+          requestId,
+        ),
+      open ? PLAYLIST.toastLinkAperto : PLAYLIST.toastLinkNascosto,
+      () => {
+        setToast(null);
+        setOpen(!open);
+      },
+    );
+  }
+
+  const songs = view?.songs ?? [];
+  const lists: Record<Tab, ManageSong[]> = {
+    playlist: songs.filter((song) => song.inPlaylist),
+    pending: songs.filter((song) => song.decision === "pending"),
+    rejected: songs.filter((song) => song.decision === "rejected"),
+    removed: songs.filter((song) => song.decision === "removed"),
+  };
+  const openRequests = (view?.requests ?? []).filter(
+    (request) => request.requestState === "open",
+  );
+  const counts: Record<Tab, number> = {
+    playlist: lists.playlist.length,
+    pending: lists.pending.length + openRequests.length,
+    rejected: lists.rejected.length,
+    removed: lists.removed.length,
+  };
+  const tabs: [Tab, string][] = [
+    ["playlist", PLAYLIST.tabInPlaylist],
+    ["pending", PLAYLIST.tabInAttesa],
+    ["rejected", PLAYLIST.tabNonApprovate],
+    ["removed", PLAYLIST.tabRimosse],
+  ];
+  const connection = view?.connection ?? connectionState.connection;
+  const needsReconnect =
+    connection?.status === "expired" || connection?.status === "disconnected";
+  const playlistUrl = safePlaylistUrl(view?.spotifyUrl);
+
+  function renderSong(song: ManageSong) {
+    return (
+      <li className="pl-manage-row" key={song.trackId}>
+        <div className="pl-manage-row__main">
+          <SongCover cover={song.cover} size={48} />
+          <div className="pl-manage-row__text">
+            <p className="pl-manage-row__title">
+              {song.title}
+              {song.explicit ? (
+                <span
+                  className="pl-explicit"
+                  style={{ marginLeft: 6 }}
+                  aria-label="Testo esplicito"
+                >
+                  E
+                </span>
+              ) : null}
+            </p>
+            <p className="pl-manage-row__meta">{artistsLine(song.artists)}</p>
+          </div>
+          {song.reproposed ? (
+            <span className="moment-pill moment-pill--draft">
+              {PLAYLIST.riproposta}
+            </span>
+          ) : null}
+        </div>
+        {song.supporterList.length ? (
+          <p className="pl-manage-row__meta">
+            {fillCopy(PLAYLIST.sostenitori, {
+              nomi: song.supporterList.map((item) => item.displayName).join(", "),
+            })}
+          </p>
+        ) : null}
+        {song.reportCount > 0 ? (
+          <p className="pl-manage-row__meta">
+            <strong>
+              {song.reportCount === 1
+                ? PLAYLIST.unaSegnalazione
+                : fillCopy(PLAYLIST.segnalazioni, { n: String(song.reportCount) })}
+            </strong>
+          </p>
+        ) : null}
+        <div className="pl-manage-row__actions">
+          {tab === "playlist" ? (
+            <>
+              <button type="button" className="button button--danger button--small" disabled={busy} onClick={() => songAction(song, "remove")}>
+                {PLAYLIST.rimuovi}
+              </button>
+              {song.decision === "approved" ? (
+                <button type="button" className="button button--ghost button--small" disabled={busy} onClick={() => songAction(song, "backToPending")}>
+                  {PLAYLIST.riportaInAttesa}
+                </button>
+              ) : null}
+            </>
+          ) : tab === "pending" ? (
+            <>
+              <button type="button" className="button button--primary button--small" disabled={busy} onClick={() => songAction(song, "approve")}>
+                {PLAYLIST.approva}
+              </button>
+              <button type="button" className="button button--ghost button--small" disabled={busy} onClick={() => songAction(song, "reject")}>
+                {PLAYLIST.rifiuta}
+              </button>
+            </>
+          ) : tab === "rejected" ? (
+            <button type="button" className="button button--ghost button--small" disabled={busy} onClick={() => songAction(song, "backToPending")}>
+              {PLAYLIST.riportaInAttesa}
+            </button>
+          ) : (
+            <button type="button" className="button button--ghost button--small" disabled={busy} onClick={() => songAction(song, "restore")}>
+              {PLAYLIST.ripristina}
+            </button>
+          )}
+        </div>
+      </li>
+    );
+  }
+
+  const toSync = view?.sync.toSync ?? 0;
+  return (
+    <AppModal
+      title={PLAYLIST.gestioneTitolo}
+      subtitle={moment.title}
+      size="wide"
+      onClose={onClose}
+      footer={
+        <button type="button" className="button button--secondary" onClick={onClose}>
+          {MOMENTI.chiudi}
+        </button>
+      }
+    >
+      <div className="pl-admin">
+        {error ? (
+          <p className="notice notice--warning" role="alert">
+            {error}
+          </p>
+        ) : null}
+        {needsReconnect ? (
+          <div className="notice notice--warning" role="status">
+            <p>{PLAYLIST.spotifyRicollega}</p>
+          </div>
+        ) : null}
+        {view?.sync.error === "quota_exceeded" || view?.sync.error === "rate_limited" ? (
+          <p className="notice notice--warning" role="status">
+            {PLAYLIST.bannerQuota}
+          </p>
+        ) : null}
+        {view?.sync.error === "playlist_missing" ? (
+          <div className="notice notice--warning" role="alert">
+            <p>{PLAYLIST.bannerPlaylistPersa}</p>
+            <button
+              type="button"
+              className="button button--secondary button--small"
+              disabled={busy}
+              onClick={() =>
+                void act(
+                  (requestId) =>
+                    playlistService.recreatePlaylist(
+                      stakeId,
+                      activityId,
+                      moment.id,
+                      moment.revision,
+                      requestId,
+                    ),
+                  PLAYLIST.fattoAnnulla,
+                  null,
+                )
+              }
+            >
+              {PLAYLIST.creaNuovaPlaylist}
+            </button>
+          </div>
+        ) : null}
+        {toSync > 0 ? (
+          <p className="notice notice--info" role="status">
+            {toSync === 1
+              ? PLAYLIST.bannerUnaDaSincronizzare
+              : fillCopy(PLAYLIST.bannerDaSincronizzare, { n: String(toSync) })}
+          </p>
+        ) : null}
+        <SpotifyBlock
+          stakeId={stakeId}
+          returnPath={returnPath}
+          state={connectionState}
+        />
+
+        <div className="pl-tabs" role="tablist" aria-label={PLAYLIST.gestioneTitolo}>
+          {tabs.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              id={`pl-tab-${id}`}
+              aria-selected={tab === id}
+              aria-controls="pl-tabpanel"
+              onClick={() => setTab(id)}
+            >
+              {label} · {counts[id]}
+            </button>
+          ))}
+        </div>
+        <div role="tabpanel" id="pl-tabpanel" aria-labelledby={`pl-tab-${tab}`}>
+          {!view ? (
+            <p role="status">Caricamento...</p>
+          ) : (
+            <>
+              {lists[tab].length === 0 && !(tab === "pending" && openRequests.length) ? (
+                <p className="moments-hint">{PLAYLIST.nessunaCanzoneTab}</p>
+              ) : (
+                <ul className="moments-roster">{lists[tab].map(renderSong)}</ul>
+              )}
+              {tab === "pending" && openRequests.length ? (
+                <>
+                  <h3 className="moments-hint" style={{ marginTop: 12 }}>
+                    <strong>{PLAYLIST.richiesteDaCercare}</strong>
+                  </h3>
+                  <ul className="moments-roster">
+                    {openRequests.map((request) => (
+                      <li className="pl-manage-row" key={request.entryId}>
+                        <p className="pl-manage-row__title">
+                          {request.title}
+                        </p>
+                        <p className="pl-manage-row__meta">
+                          {request.artist} ·{" "}
+                          {fillCopy(PLAYLIST.richiestaDi, {
+                            nome: request.displayName,
+                          })}
+                        </p>
+                        <div className="pl-manage-row__actions">
+                          <button
+                            type="button"
+                            className="button button--primary button--small"
+                            disabled={busy}
+                            onClick={() => setMatch(request)}
+                          >
+                            {PLAYLIST.cercaSuSpotify}
+                          </button>
+                          <button
+                            type="button"
+                            className="button button--ghost button--small"
+                            disabled={busy}
+                            onClick={() =>
+                              requestAction(
+                                request,
+                                "dismissRequest",
+                                PLAYLIST.toastScartata,
+                                "reopenRequest",
+                              )
+                            }
+                          >
+                            {PLAYLIST.scarta}
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
+            </>
+          )}
+        </div>
+
+        {view?.hasPlaylist ? (
+          <div className="pl-admin__box">
+            <div className="pl-admin__row">
+              <div>
+                <strong>
+                  {view.openToParticipants
+                    ? PLAYLIST.nascondiAiRagazzi
+                    : PLAYLIST.apriAiRagazzi}
+                </strong>
+                <p className="moments-hint">
+                  {view.openToParticipants
+                    ? PLAYLIST.linkNota
+                    : PLAYLIST.linkAiutoChiuso}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button button--secondary button--small"
+                disabled={busy}
+                onClick={() => setOpen(!view.openToParticipants)}
+              >
+                {view.openToParticipants
+                  ? PLAYLIST.nascondiAiRagazzi
+                  : PLAYLIST.apriAiRagazzi}
+              </button>
+            </div>
+            {playlistUrl ? (
+              <a href={playlistUrl} target="_blank" rel="noopener noreferrer" className="moments-hint">
+                {PLAYLIST.ascoltaSuSpotify}
+              </a>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="pl-admin-toast">
+          <UndoToast toast={toast} busy={busy} inline onDismiss={() => setToast(null)} />
+        </div>
+      </div>
+      {match ? (
+        <MatchSheet
+          request={match}
+          busy={busy}
+          onCancel={() => setMatch(null)}
+          onMatch={(trackId) => void matchRequest(match, trackId)}
+        />
+      ) : null}
+    </AppModal>
+  );
+}
+
+/** "Cerca su Spotify": si cerca sul sito, si incolla il link del brano giusto. */
+function MatchSheet({
+  request,
+  busy,
+  onCancel,
+  onMatch,
+}: {
+  request: ManageRequest;
+  busy: boolean;
+  onCancel: () => void;
+  onMatch: (trackId: string) => void;
+}) {
+  const [link, setLink] = useState("");
+  const trackId = parseSpotifyTrackId(link);
+  return (
+    <AppModal
+      title={PLAYLIST.trovaCanzoneTitolo}
+      subtitle={fillCopy(PLAYLIST.trovaCanzoneAiuto, {
+        titolo: `${request.title} · ${request.artist}`,
+      })}
+      size="compact"
+      onClose={onCancel}
+      footer={
+        <>
+          <button type="button" className="button button--ghost" onClick={onCancel}>
+            {MOMENTI.annulla}
+          </button>
+          <button
+            type="button"
+            className="button button--primary"
+            disabled={busy || !trackId}
+            onClick={() => trackId && onMatch(trackId)}
+          >
+            {PLAYLIST.usaQuesta}
+          </button>
+        </>
+      }
+    >
+      <div className="pl-admin">
+        <a
+          className="button button--secondary"
+          href={spotifySearchUrl(request.title, request.artist)}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {PLAYLIST.cercaSuSpotify}
+        </a>
+        <label className="field">
+          <span className="field__label">{PLAYLIST.incollaLink}</span>
+          <input
+            className="input"
+            value={link}
+            inputMode="url"
+            autoComplete="off"
+            onChange={(event) => setLink(event.target.value)}
+          />
+        </label>
+        {link.trim() && !trackId ? (
+          <p className="notice notice--warning" role="alert">
+            {PLAYLIST.linkNonValido}
+          </p>
+        ) : null}
+      </div>
+    </AppModal>
+  );
+}

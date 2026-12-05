@@ -2,7 +2,12 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AppModal } from "@/components/AppModal";
 import { ConfirmSheet } from "@/components/ConfirmSheet";
 import { ProgramAgendaMark } from "@/components/activities/ProgramAgendaMark";
-import { MOMENTI } from "@/copy/momenti";
+import {
+  PlaylistManageModal,
+  SpotifyBlock,
+  useSpotifyConnection,
+} from "@/components/admin/moments/PlaylistAdmin";
+import { MOMENTI, PLAYLIST } from "@/copy/momenti";
 import { momentsService } from "@/services/firestore/momentsService";
 import type {
   ActivityMoment,
@@ -31,6 +36,9 @@ type EditorForm = {
   customWindow: boolean;
   opensAt: string;
   closesAt: string;
+  /** Playlist only. */
+  maxPerPerson: string;
+  unlimited: boolean;
 };
 type Editor = {
   momentId: string;
@@ -67,6 +75,22 @@ function editForm(
     closesAt: moment?.participation
       ? toDatetimeLocalValue(moment.participation.closesAt)
       : "",
+    maxPerPerson:
+      moment?.playlist?.maxPerPerson != null
+        ? String(moment.playlist.maxPerPerson)
+        : "5",
+    unlimited: moment?.playlist ? moment.playlist.maxPerPerson === null : false,
+  };
+}
+function windowFields(form: EditorForm): Partial<MomentFields> {
+  return {
+    customWindow: form.customWindow,
+    ...(form.customWindow
+      ? {
+          opensAt: fromDatetimeLocalValue(form.opensAt),
+          closesAt: fromDatetimeLocalValue(form.closesAt),
+        }
+      : {}),
   };
 }
 function fieldsOf(form: EditorForm): MomentFields {
@@ -77,6 +101,12 @@ function fieldsOf(form: EditorForm): MomentFields {
     endsAt: fromDatetimeLocalValue(form.endsAt),
     place: form.place,
     description: form.description,
+    ...(form.type === "playlist"
+      ? {
+          ...windowFields(form),
+          maxPerPerson: form.unlimited ? null : Number(form.maxPerPerson),
+        }
+      : {}),
     ...(form.type === "turni"
       ? {
           capacity: Number(form.capacity),
@@ -120,12 +150,18 @@ export function MomentsAdminTab({
     rows: MomentRosterRow[] | null;
     error: string | null;
   } | null>(null);
+  const [managing, setManaging] = useState<ActivityMoment | null>(null);
   const mounted = useRef(true),
     sequence = useRef(0),
     rosterSequence = useRef(0);
   const running = useRef(false),
     retry = useRef<MomentAdminRequest | null>(null);
   const formId = useId();
+  const needsSpotify =
+    moments.some((moment) => moment.type === "playlist") ||
+    editor?.form.type === "playlist";
+  const spotify = useSpotifyConnection(stakeId, needsSpotify);
+  const spotifyReturn = `/admin/events/${activityId}?tab=program`;
   const mutationErrorRef = useRef<HTMLDivElement | null>(null);
   const editorOpen = Boolean(editor);
   useEffect(() => {
@@ -409,6 +445,14 @@ export function MomentsAdminTab({
           {MOMENTI.ricarica}
         </button>
       </div>
+      {needsSpotify && !editor && !preview && !managing ? (
+        <SpotifyBlock
+          stakeId={stakeId}
+          returnPath={spotifyReturn}
+          state={spotify}
+          disabled={busy}
+        />
+      ) : null}
       {!loading && moments.length === 0 ? (
         <div className="surface-panel">
           <h3>{MOMENTI.vuoto}</h3>
@@ -448,7 +492,9 @@ export function MomentsAdminTab({
                     {moment.place ? `${moment.place} · ` : ""}
                     {moment.type === "info"
                       ? MOMENTI.info
-                      : `${moment.taken}/${moment.capacity} posti occupati`}
+                      : moment.type === "playlist"
+                        ? PLAYLIST.tipo
+                        : `${moment.taken}/${moment.capacity} posti occupati`}
                   </p>
                 </div>
               </div>
@@ -502,6 +548,15 @@ export function MomentsAdminTab({
                     onClick={() => void openRoster(moment)}
                   >
                     {MOMENTI.iscritti} ({moment.taken})
+                  </button>
+                ) : null}
+                {moment.type === "playlist" && moment.playlist?.hasPlaylist ? (
+                  <button
+                    className="button button--secondary button--small"
+                    disabled={busy || uncertain}
+                    onClick={() => setManaging(moment)}
+                  >
+                    {PLAYLIST.gestisci}
                   </button>
                 ) : null}
                 {!moment.hasEntries && moment.status === "draft" ? (
@@ -611,7 +666,7 @@ export function MomentsAdminTab({
               <div>
                 <h3>{MOMENTI.tipoDomanda}</h3>
                 <div className="moments-options">
-                  {(["info", "turni"] as const).map((type) => (
+                  {(["info", "turni", "playlist"] as const).map((type) => (
                     <button
                       className="moments-choice"
                       key={type}
@@ -621,12 +676,18 @@ export function MomentsAdminTab({
                       onClick={() => update("type", type)}
                     >
                       <strong>
-                        {type === "info" ? MOMENTI.info : MOMENTI.turni}
+                        {type === "info"
+                          ? MOMENTI.info
+                          : type === "turni"
+                            ? MOMENTI.turni
+                            : PLAYLIST.tipo}
                       </strong>
                       <span>
                         {type === "info"
                           ? MOMENTI.infoAiuto
-                          : MOMENTI.turniAiuto}
+                          : type === "turni"
+                            ? MOMENTI.turniAiuto
+                            : PLAYLIST.tipoAiuto}
                       </span>
                     </button>
                   ))}
@@ -671,6 +732,39 @@ export function MomentsAdminTab({
                   </span>
                 </label>
               ) : null}
+              {form.type === "playlist" ? (
+                <div className="field">
+                  <label className="field">
+                    <span className="field__label">{PLAYLIST.canzoniATesta}</span>
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      max={100}
+                      step={1}
+                      value={form.maxPerPerson}
+                      disabled={form.unlimited}
+                      required={!form.unlimited}
+                      onChange={(event) =>
+                        update("maxPerPerson", event.target.value)
+                      }
+                    />
+                  </label>
+                  <label className="moments-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={form.unlimited}
+                      onChange={(event) =>
+                        update("unlimited", event.target.checked)
+                      }
+                    />
+                    {PLAYLIST.nessunLimite}
+                  </label>
+                  <span className="moments-hint">
+                    {PLAYLIST.finestraProposteDefault}
+                  </span>
+                </div>
+              ) : null}
               <details>
                 <summary>{MOMENTI.dettagli}</summary>
                 <div className="moments-options">
@@ -703,7 +797,7 @@ export function MomentsAdminTab({
                       onChange={(event) => update("endsAt", event.target.value)}
                     />
                   </label>
-                  {form.type === "turni" ? (
+                  {form.type === "turni" || form.type === "playlist" ? (
                     <>
                       <label className="moments-checkbox">
                         <input
@@ -731,13 +825,17 @@ export function MomentsAdminTab({
                             )
                           }
                         />
-                        {MOMENTI.finestra}
+                        {form.type === "playlist"
+                          ? PLAYLIST.finestraProposte
+                          : MOMENTI.finestra}
                       </label>
                       {form.customWindow ? (
                         <>
                           <label className="field">
                             <span className="field__label">
-                              {MOMENTI.apertura}
+                              {form.type === "playlist"
+                                ? PLAYLIST.aperturaProposte
+                                : MOMENTI.apertura}
                             </span>
                             <input
                               className="input"
@@ -751,7 +849,9 @@ export function MomentsAdminTab({
                           </label>
                           <label className="field">
                             <span className="field__label">
-                              {MOMENTI.chiusura}
+                              {form.type === "playlist"
+                                ? PLAYLIST.chiusuraProposte
+                                : MOMENTI.chiusura}
                             </span>
                             <input
                               className="input"
@@ -799,7 +899,12 @@ export function MomentsAdminTab({
               </button>
               <button
                 className="button button--primary"
-                disabled={busy || conflict}
+                disabled={
+                  busy ||
+                  conflict ||
+                  (preview.type === "playlist" &&
+                    spotify.connection?.status !== "connected")
+                }
                 onClick={() => void mutate("publish", preview)}
               >
                 {busy ? MOMENTI.salvataggio : MOMENTI.pubblica}
@@ -830,6 +935,16 @@ export function MomentsAdminTab({
               <p className="moments-hint">{preview.place}</p>
             ) : null}
             {preview.description ? <p>{preview.description}</p> : null}
+            {preview.type === "playlist" ? (
+              <>
+                <p>
+                  <strong>{PLAYLIST.tipo}</strong>
+                </p>
+                <button className="button button--primary" disabled>
+                  {PLAYLIST.aggiungi}
+                </button>
+              </>
+            ) : null}
             {preview.type === "turni" ? (
               <>
                 <p>
@@ -842,7 +957,29 @@ export function MomentsAdminTab({
             ) : null}
           </article>
           <p className="moments-hint">{MOMENTI.nomiPrivati}</p>
+          {preview.type === "playlist" ? (
+            <>
+              <SpotifyBlock
+                stakeId={stakeId}
+                returnPath={spotifyReturn}
+                state={spotify}
+                disabled={busy}
+              />
+              {spotify.connection?.status !== "connected" ? (
+                <p className="moments-hint">{PLAYLIST.pubblicaSpento}</p>
+              ) : null}
+            </>
+          ) : null}
         </AppModal>
+      ) : null}
+      {managing ? (
+        <PlaylistManageModal
+          stakeId={stakeId}
+          activityId={activityId}
+          moment={managing}
+          returnPath={spotifyReturn}
+          onClose={() => setManaging(null)}
+        />
       ) : null}
       {roster ? (
         <AppModal
