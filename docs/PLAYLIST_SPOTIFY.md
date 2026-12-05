@@ -617,6 +617,13 @@ brani già in playlist dal sito.
   `remoteLoaded: false` la pagina richiede `covers` fino a 4 volte con attese
   crescenti (1,5, 3, 6, 12 secondi), poi mostra "Impossibile caricare la
   playlist." con "Riprova".
+- Caricamento (5 dicembre 2026, dopo la prima prova in produzione): skeleton
+  della pagina al primo caricamento; righe skeleton (sotto le canzoni del sito,
+  se ci sono) finché i brani di Spotify non arrivano; copertine ancora in
+  arrivo pulsano invece di mostrare il segnaposto "senza copertina", che resta
+  per richieste scritte a mano e copertine davvero mancanti. Il programma
+  dell'attività mostra il suo skeleton se `publishedMoments > 0`
+  (`docs/PROGRAMMA_PRIMO_INCREMENTO.md`).
 
 ### Limiti noti (documentati, nessun codice)
 

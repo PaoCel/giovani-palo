@@ -145,6 +145,7 @@ await activityRef.set({
   location: "Sala del palo (finta)", program: "Cena, musica e ballo.", year: 2027, activityType: "standard", overnight: false,
   startDate: "2027-01-16T19:00:00", endDate: "2027-01-16T23:30:00", registrationOpen: new Date(nowDate.getTime() - 10 * DAY).toISOString(),
   registrationClose: "2027-01-10T22:00:00", createdBy: ADMIN.uid, createdAt: now, updatedAt: now,
+  publishedMoments: 1, // momento playlist pubblicato qui sotto (momentsAdmin lo conta da sé)
 });
 await activityRef.collection("config").doc("form").set({ allowGuestRegistration: false, requireLoginForEdit: true, enabledStandardFields: ["birthDate", "genderRoleCategory"], customFields: [] });
 const regBase = (p, extra) => registrationDoc({ firstName: p.firstName, lastName: p.lastName, genderRoleCategory: p.gender, birthDate: p.birthDate, unit: p.unit || UNITS[0], status: "confirmed", mode: "account", createdAt: now, ...extra });

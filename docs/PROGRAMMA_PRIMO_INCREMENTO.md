@@ -54,6 +54,15 @@ Per il cleanup account è necessaria la query collection-group entries per
 ownerUids (indice esplicito); i path estranei a moments restano esclusi.
 Nessuna collezione globale di iscritti viene scaricata dal client.
 
+Contatore `activities/{a}.publishedMoments` (dal 5 dicembre 2026): quanti
+momenti sono pubblicati. Lo scrive solo momentsAdmin con un increment nella
+stessa transazione del cambio di stato (publish, show, hide, draft); i replay
+con lo stesso requestId non contano due volte. Serve solo al client per
+mostrare lo skeleton del programma mentre la callable carica: un valore
+sbagliato fa vedere uno skeleton in più o in meno, mai dati.
+`functions/scripts/backfillPublishedMoments.mjs` lo riallinea (dry-run di
+default, `--apply` per scrivere).
+
 Fencing della cancellazione: `activities/{a}/momentDeletions/{momentId}`
 conserva solo deletedAt Timestamp server, senza titolo, nome, UID o contenuto.
 La cancellazione di una bozza vuota crea la ricevuta nella stessa transazione
