@@ -400,6 +400,7 @@ test("F. parse del link: forme non ammesse sono invalid-argument, gli spazi atto
   const m = await h.playlistMoment(a, { maxPerPerson: null });
   const rev = await revisionOf(a, m);
   const pid = seed();
+  const getPlaylistBefore = fake.count("getPlaylist"); // il contatore vale per tutto il file
   const bad = [
     `http://open.spotify.com/playlist/${pid}`,
     `https://open.spotify.com/user/x/playlist/${pid}`,
@@ -417,7 +418,7 @@ test("F. parse del link: forme non ammesse sono invalid-argument, gli spazi atto
     `javascript:alert(1)`,
   ];
   for (const link of bad) await h.denied(useExisting(a, m, link, rev), "invalid-argument");
-  assert.equal(fake.count("getPlaylist"), 0, "nessuna chiamata a Spotify per link non validi");
+  assert.equal(fake.count("getPlaylist") - getPlaylistBefore, 0, "nessuna chiamata a Spotify per link non validi");
   assert.equal(await revisionOf(a, m), rev);
   // FORMA DA CONFERMARE: l'implementazione taglia gli spazi attorno al link (richiesta del coordinatore)
   await useExisting(a, m, `  https://open.spotify.com/playlist/${pid}?si=abc \n`, rev);
