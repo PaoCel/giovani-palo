@@ -13,7 +13,7 @@
 const { getFirestore, Timestamp } = require("firebase-admin/firestore");
 const { randomUUID } = require("node:crypto");
 const { runTransactionWithRetry } = require("./transactionRetry");
-const { computeSyncDiff, chunk, MAX_PLAYLIST_SONGS, playlistDescription } = require("./playlistCore");
+const { computeSyncDiff, chunk, MAX_PLAYLIST_SONGS, playlistDescription, playlistSource } = require("./playlistCore");
 const { FieldValue } = require("firebase-admin/firestore");
 
 const LEASE_MS = 2 * 60 * 1000;
@@ -72,7 +72,9 @@ async function wakeMomentSync(db, momentRef, accountId, clock = () => new Date()
     if (!moment.exists || moment.data().type !== "playlist" || !snap.exists) return "skipped";
     const pl = moment.data().playlist || {};
     if (!pl.spotifyPlaylistId) return "skipped";
-    if (pl.accountId && pl.accountId !== accountId) return "recreate";
+    // A playlist the previous account already had stays blocked
+    // (account_changed): the admin links another one or asks for a new one.
+    if (pl.accountId && pl.accountId !== accountId) return playlistSource(pl) === "existing" ? "skipped" : "recreate";
     const st = snap.data();
     // Only blocks that depend on the connection are released: a 403 is often a
     // scope or an unlisted user. Missing playlist / too many songs stay blocked.
@@ -289,7 +291,10 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
         if (!force && st.syncState === "retry" && st.nextSyncAt && st.nextSyncAt.toMillis() > clock().getTime())
           return { skipped: "backoff" };
         const rev = st.desiredRevision || 0;
-        if ((st.syncedRevision || 0) >= rev && (st.syncState || "ok") === "ok" && st.syncedName === moment.title) return { state: "ok" };
+        // A playlist the account already had keeps its own name: never renamed.
+        const existing = playlistSource(pl) === "existing";
+        const nameInSync = existing || st.syncedName === moment.title;
+        if ((st.syncedRevision || 0) >= rev && (st.syncState || "ok") === "ok" && nameInSync) return { state: "ok" };
 
         const integSnap = await integRef.get();
         const integ = integSnap.exists ? integSnap.data() : null;
@@ -332,6 +337,8 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
           desired: new Set(songs.docs.map((d) => d.id)),
           remote: new Set(remoteCounts.keys()),
           managed,
+          // Existing playlist: what was already there is never claimed.
+          claim: !existing,
         });
         // Duplicates of a managed desired URI: DELETE the URI, then one POST.
         const dupes = [...managed].filter((id) => songs.docs.some((s) => s.id === id) && (remoteCounts.get(id) || 0) > 1);
@@ -357,7 +364,7 @@ async function syncPlaylistMoment({ db, spotify, momentRef, clock = () => new Da
         await runOp("add", [...diff.toAdd, ...dupes]);
         for (const id of diff.toClaim)
           await momentRef.collection("managedUris").doc(id).set({ uri: uriOf(id), generation, addedAt: Timestamp.fromDate(clock()) });
-        if (st.syncedName !== moment.title) {
+        if (!nameInSync) {
           await guard(generation);
           await spotify.updatePlaylist(token, pl.spotifyPlaylistId, {
             name: moment.title,

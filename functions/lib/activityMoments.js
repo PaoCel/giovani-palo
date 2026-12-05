@@ -72,7 +72,7 @@ function iso(value) {
 function visibleActivity(activity) {
   return activity.status !== "draft" && activity.status !== "cancelled";
 }
-function publicMoment(snap, sync = null) {
+function publicMoment(snap, sync = null, adminView = false) {
   const m = snap.data();
   return {
     id: snap.id,
@@ -105,6 +105,12 @@ function publicMoment(snap, sync = null) {
                 : m.playlist.maxPerPerson,
             openToParticipants: m.playlist?.openToParticipants === true,
             hasPlaylist: !!m.playlist?.spotifyPlaylistId,
+            source: playlistCore.playlistSource(m.playlist),
+            // Name read from Spotify when an existing playlist was linked: for
+            // the admin editor only, never in the participants' answers.
+            ...(adminView && playlistCore.playlistSource(m.playlist) === "existing"
+              ? { existingName: m.playlist?.existingName || null }
+              : {}),
             syncState: sync?.syncState || "ok",
             syncError: sync?.syncError || null,
           }
@@ -247,7 +253,7 @@ function createMomentsAdminHandler({
         const stateOf = new Map(playlistDocs.map((d, i) => [d.id, stateSnaps[i].exists ? stateSnaps[i].data() : null]));
         return {
           moments: moments.docs
-            .map((d) => publicMoment(d, stateOf.get(d.id)))
+            .map((d) => publicMoment(d, stateOf.get(d.id), true))
             .sort(
               (a, b) =>
                 a.startsAt.localeCompare(b.startsAt) ||
@@ -344,7 +350,7 @@ function createMomentsAdminHandler({
             "invalid-argument",
             "La stessa richiesta non può cambiare contenuto.",
           );
-        return { moment: publicMoment(snap) };
+        return { moment: publicMoment(snap, null, true) };
       }
       if (snap.exists) assertRevision(previous, input.expectedRevision);
       else if (input.expectedRevision !== null)
@@ -476,7 +482,10 @@ function createMomentsAdminHandler({
       if (
         previous?.type === "playlist" &&
         previous.playlist?.spotifyPlaylistId &&
-        ((input.action === "save" && previous.title !== input.fields.title) || playlistBump)
+        ((input.action === "save" &&
+          previous.title !== input.fields.title &&
+          playlistCore.playlistSource(previous.playlist) !== "existing") ||
+          playlistBump)
       )
         playlistSync.bumpDesired(tx, ref, stateSnap, now);
       return {
@@ -486,6 +495,7 @@ function createMomentsAdminHandler({
             data: () => ({ ...previous, ...patch }),
           },
           stateSnap?.exists ? stateSnap.data() : null,
+          true,
         ),
       };
     });

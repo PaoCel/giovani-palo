@@ -169,7 +169,10 @@ function createSpotifyService({
   const searchCache = new Map();
   const inflight = new Map();
   const coverCache = new Map(); // trackId -> { cover, exp }
-  const playlistCoverCache = new Map(); // playlistId -> { map, exp }
+  // playlistId -> { items, exp }: the remote tracklist (covers and the tracks
+  // added through the Spotify link), never `added_by`, never persisted.
+  const playlistCache = new Map();
+  const playlistInflight = new Map();
 
   async function http(url, { method = "GET", headers = {}, body } = {}) {
     const controller = new AbortController();
@@ -341,18 +344,15 @@ function createSpotifyService({
         if (hit && hit.exp > now()) out.set(id, hit.cover);
       }
       if (missing().length && playlistId && accessToken) {
-        let entry = playlistCoverCache.get(playlistId);
-        if (!entry || entry.exp <= now()) {
-          try {
-            const items = await this.listPlaylistItems(accessToken, playlistId);
-            entry = { map: new Map(items.map((i) => [i.trackId, i.cover])), exp: now() + COVER_CACHE_MS };
-            playlistCoverCache.set(playlistId, entry);
-          } catch {
-            entry = null;
-          }
+        let map = null;
+        try {
+          const items = await this.getPlaylistTracks({ accessToken, playlistId });
+          map = new Map(items.map((i) => [i.trackId, i.cover]));
+        } catch {
+          map = null;
         }
         for (const id of missing()) {
-          const cover = entry?.map.get(id);
+          const cover = map?.get(id);
           if (cover) {
             out.set(id, cover);
             coverCache.set(id, { cover, exp: now() + COVER_CACHE_MS });
@@ -374,7 +374,41 @@ function createSpotifyService({
       return out;
     },
 
+    // Remote tracklist of a playlist in Spotify's order, cached 10 minutes per
+    // playlist; equal in-flight reads coalesce. Used for covers and, with a
+    // playlist the account already had, to show the tracks added via the link.
+    async getPlaylistTracks({ accessToken, playlistId }) {
+      const hit = playlistCache.get(playlistId);
+      if (hit && hit.exp > now()) return hit.items;
+      if (playlistInflight.has(playlistId)) return playlistInflight.get(playlistId);
+      const run = this.listPlaylistItems(accessToken, playlistId)
+        .then((items) => {
+          playlistCache.set(playlistId, { items, exp: now() + COVER_CACHE_MS });
+          if (playlistCache.size > 200) playlistCache.delete(playlistCache.keys().next().value);
+          for (const i of items)
+            if (i.cover) coverCache.set(i.trackId, { cover: i.cover, exp: now() + COVER_CACHE_MS });
+          return items;
+        })
+        .finally(() => playlistInflight.delete(playlistId));
+      playlistInflight.set(playlistId, run);
+      return run;
+    },
+
     // Account-level (admin's token) calls.
+    // A playlist the account may already have (pasted link): owner and name.
+    async getPlaylist(token, playlistId) {
+      const r = await http(
+        `${API_BASE}/playlists/${encodeURIComponent(playlistId)}?fields=${encodeURIComponent("id,name,owner(id),external_urls")}`,
+        { headers: bearer(token) },
+      );
+      if (!r?.id) throw new SpotifyError("not_found", { status: 404 });
+      return {
+        id: r.id,
+        name: String(r.name || "").slice(0, 200),
+        ownerId: r.owner?.id || null,
+        url: r.external_urls?.spotify || `https://open.spotify.com/playlist/${r.id}`,
+      };
+    },
     async createPlaylist(token, { name, description }) {
       const r = await http(`${API_BASE}/me/playlists`, {
         method: "POST",
@@ -406,8 +440,17 @@ function createSpotifyService({
           const t = row?.item || row?.track; // `track` kept for older payloads
           // With market=IT Spotify may relink a track: `linked_from` is the id
           // that was added, and the diff compares by that id.
+          // Never `added_by`: who added a track is not ours to show.
           if (t && t.id && t.type !== "episode")
-            items.push({ trackId: t.linked_from?.id || t.id, uri: t.uri, cover: coverFrom(t.album?.images) });
+            items.push({
+              trackId: t.linked_from?.id || t.id,
+              uri: t.uri,
+              title: String(t.name || "").slice(0, 200),
+              artists: (t.artists || []).map((a) => String(a.name || "").slice(0, 100)),
+              explicit: t.explicit === true,
+              durationMs: Number.isFinite(t.duration_ms) ? t.duration_ms : null,
+              cover: coverFrom(t.album?.images),
+            });
         }
         url = r?.next || null;
       }

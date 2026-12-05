@@ -41,6 +41,8 @@ const PLAYLIST_ADMIN_ACTIONS = [
   ...REQUEST_ADMIN_ACTIONS,
   "setOpenToParticipants",
   "recreatePlaylist",
+  "useExistingPlaylist",
+  "useNewPlaylist",
   "searchSongs",
 ];
 const PLAYLIST_PARTICIPANT_ACTIONS = [
@@ -54,6 +56,27 @@ const PLAYLIST_PARTICIPANT_ACTIONS = [
   "unreportSong",
   "covers",
 ];
+
+const PLAYLIST_ID = /^[A-Za-z0-9]{22}$/u;
+const LINK_MAX_LENGTH = 300;
+// Link of a playlist the account already has: https://open.spotify.com/playlist/{id}
+// (also /intl-xx/ and ?si=...) or spotify:playlist:{id}. Returns the id.
+function parsePlaylistLink(value) {
+  const bad = () => new HttpsError("invalid-argument", "Incolla il link di una playlist di Spotify.", { reason: "invalid_link" });
+  if (typeof value !== "string" || value.length > LINK_MAX_LENGTH) throw bad();
+  const text = value.trim();
+  const uri = /^spotify:playlist:([A-Za-z0-9]+)$/u.exec(text);
+  const web = /^https:\/\/open\.spotify\.com\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?playlist\/([A-Za-z0-9]+)\/?(?:\?[^\s#]*)?(?:#\S*)?$/iu.exec(text);
+  const id = uri?.[1] || web?.[1];
+  if (!id || !PLAYLIST_ID.test(id)) throw bad();
+  return id;
+}
+const playlistUrlOf = (id) => `https://open.spotify.com/playlist/${id}`;
+// Where the Spotify playlist comes from: created by the app, or one the account
+// already had (pasted link). Missing on moments saved before the field.
+function playlistSource(pl) {
+  return pl?.source === "existing" ? "existing" : "created";
+}
 
 function trackId(value) {
   if (typeof value !== "string" || !TRACK_ID.test(value))
@@ -152,8 +175,10 @@ function adminTransition(action, song) {
 // Sync diff. `desired`, `remote`, `managed` are Sets of track ids.
 // Removals only touch tracks the app manages; anything Claudio added by hand
 // and the app never wanted stays. A desired track already on the playlist is
-// claimed as managed so a later removal works.
-function computeSyncDiff({ desired, remote, managed }) {
+// claimed as managed so a later removal works, except with `claim: false` (a
+// playlist the account already had): a track that was there before the app
+// never becomes the app's, so withdrawing it in the app leaves it on Spotify.
+function computeSyncDiff({ desired, remote, managed, claim = true }) {
   const toRemove = [],
     toAdd = [],
     toClaim = [],
@@ -165,10 +190,45 @@ function computeSyncDiff({ desired, remote, managed }) {
   }
   for (const id of desired) {
     if (!remote.has(id)) toAdd.push(id);
-    else if (!managed.has(id)) toClaim.push(id);
+    else if (claim && !managed.has(id)) toClaim.push(id);
   }
   return { toRemove, toAdd, toClaim, staleManaged };
 }
+// Tracklist of a playlist the account already had, as the kids see it: the
+// remote tracks in Spotify's order (once each), then the app's songs that are
+// wanted but not synced yet. `appSongs` are the app's rows (already sorted);
+// `remoteItems` come from the remote read and never carry who added them.
+// A remote track without an app row is `fromLink`: no actions on it.
+function mergeRemoteTracklist(appSongs, remoteItems) {
+  const byId = new Map(appSongs.map((s) => [s.trackId, s]));
+  const seen = new Set();
+  const out = [];
+  for (const item of remoteItems) {
+    if (!item?.trackId || seen.has(item.trackId)) continue;
+    seen.add(item.trackId);
+    const app = byId.get(item.trackId);
+    if (app) {
+      out.push({ ...app, cover: app.cover || item.cover || null, fromLink: false });
+      continue;
+    }
+    out.push({
+      trackId: item.trackId,
+      title: String(item.title || ""),
+      artists: Array.isArray(item.artists) ? item.artists.map(String) : [],
+      explicit: item.explicit === true,
+      spotifyUrl: `https://open.spotify.com/track/${item.trackId}`,
+      durationMs: Number.isFinite(item.durationMs) ? item.durationMs : null,
+      supporters: 0,
+      mine: [],
+      reportedByMe: false,
+      cover: item.cover || null,
+      fromLink: true,
+    });
+  }
+  for (const s of appSongs) if (!seen.has(s.trackId)) out.push({ ...s, fromLink: false });
+  return out;
+}
+
 function chunk(list, size) {
   const out = [];
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
@@ -226,8 +286,10 @@ function parsePlaylistRequest(data, actor) {
       extra = ["entryId", "expectedRevision", "requestId"];
     else if (action === "setOpenToParticipants")
       extra = ["open", "requestId"];
-    else if (action === "recreatePlaylist")
+    else if (action === "recreatePlaylist" || action === "useNewPlaylist")
       extra = ["expectedRevision", "requestId"];
+    else if (action === "useExistingPlaylist")
+      extra = ["link", "expectedRevision", "requestId"];
   } else {
     if (action === "searchSongs") extra = ["q", "page"];
     else if (action === "covers") extra = [];
@@ -252,6 +314,7 @@ function parsePlaylistRequest(data, actor) {
   if (extra.includes("requestId"))
     out.requestId = pathId(data.requestId, "Richiesta");
   if (extra.includes("trackId")) out.trackId = trackId(data.trackId);
+  if (extra.includes("link")) out.playlistId = parsePlaylistLink(data.link);
   if (extra.includes("entryId")) out.entryId = pathId(data.entryId, "Proposta");
   if (extra.includes("undoOf")) out.undoOf = pathId(data.undoOf, "Richiesta");
   if (extra.includes("expectedRevision"))
@@ -287,6 +350,8 @@ function initialPlaylistField(maxPerPerson) {
     creationRequestId: null,
     accountId: null,
     openToParticipants: false,
+    source: "created",
+    existingName: null,
   };
 }
 // The marker carries the creation id: a recreated playlist never matches the
@@ -326,6 +391,9 @@ module.exports = {
   PLAYLIST_ADMIN_ACTIONS,
   PLAYLIST_PARTICIPANT_ACTIONS,
   trackId,
+  parsePlaylistLink,
+  playlistUrlOf,
+  playlistSource,
   entryId,
   reportId,
   requestEntryId,
@@ -336,6 +404,7 @@ module.exports = {
   proposalOutcome,
   adminTransition,
   computeSyncDiff,
+  mergeRemoteTracklist,
   chunk,
   normalizeQuery,
   maxPerPersonField,

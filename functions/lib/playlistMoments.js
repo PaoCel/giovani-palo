@@ -126,7 +126,10 @@ async function readAll(reader, query, max = MAX_ENTRIES_READ) {
   }
   return out;
 }
-const countsAsUsed = (e) => e.status === "active" && (e.kind === "track" || (e.kind === "request" && (e.requestState || "open") === "open"));
+// Entries on a song that was already in the playlist (`capExempt`) count as
+// supporters, never toward the cap.
+const countsAsUsed = (e) =>
+  e.status === "active" && e.capExempt !== true && (e.kind === "track" || (e.kind === "request" && (e.requestState || "open") === "open"));
 
 // --- views ------------------------------------------------------------------
 // What a participant sees: songs in the playlist (no names), own proposals.
@@ -187,7 +190,12 @@ async function buildParticipantView(reader, { momentRef, moment, allowedRegistra
     });
   }
   const max = maxOf(moment);
+  const source = core.playlistSource(pl);
   const view = {
+    source,
+    // false while the tracks added through the Spotify link are unknown (the
+    // context never calls Spotify): the client must not say "no songs yet".
+    remoteLoaded: source === "created",
     maxPerPerson: max,
     openToParticipants: pl.openToParticipants === true,
     spotifyUrl: pl.openToParticipants === true ? pl.spotifyUrl || null : null,
@@ -206,6 +214,7 @@ async function buildParticipantView(reader, { momentRef, moment, allowedRegistra
         mine: mineBy.get(d.id) || [],
         reportedByMe: reported.has(d.id),
         cover: null,
+        fromLink: false,
       }))
       .sort((a, b) => b.supporters - a.supporters || a.title.localeCompare(b.title, "it")),
     mine,
@@ -238,7 +247,26 @@ async function attachCovers(deps, { stakeId, playlistId }, ...lists) {
   })().catch(() => new Map());
   const covers = await Promise.race([work, budget]);
   clearTimeout(timer);
-  for (const item of items) item.cover = covers.get(item.trackId) || null;
+  for (const item of items) item.cover = covers.get(item.trackId) || item.cover || null;
+}
+
+// Remote tracklist of the moment's Spotify playlist (cached ~10 minutes by the
+// client, never stored, never `added_by`), within the covers budget. Best
+// effort: null when Spotify is paused, slow or unreachable.
+async function remoteTracks(deps, { stakeId, playlistId }) {
+  if (!playlistId || typeof deps.spotify?.getPlaylistTracks !== "function") return null;
+  let timer;
+  const budget = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), COVERS_BUDGET_MS);
+  });
+  const work = (async () => {
+    const accessToken = await sync.tryAccessToken({ db: deps.db, spotify: deps.spotify, stakeId, clock: deps.clock });
+    if (!accessToken) return null;
+    return deps.spotify.getPlaylistTracks({ accessToken, playlistId });
+  })().catch(() => null);
+  const out = await Promise.race([work, budget]);
+  clearTimeout(timer);
+  return Array.isArray(out) ? out : null;
 }
 
 function actorCanSearch(profile, rows, uid, now) {
@@ -274,7 +302,14 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
       supportersOf.set(e.trackId, [...(supportersOf.get(e.trackId) || []), { registrationId: e.registrationId, displayName: names.get(e.registrationId) }]);
   const desired = new Set(songDocs.filter((d) => d.data().inPlaylist === true).map((d) => d.id));
   const managed = new Set(managedSnap.docs.map((d) => d.id));
-  const toSync = [...desired].filter((id) => !managed.has(id)).length + [...managed].filter((id) => !desired.has(id)).length;
+  const source = core.playlistSource(pl);
+  // A playlist the account already had: tracks added through the link are part
+  // of it ("fromLink": they come off Spotify only from Spotify).
+  const remote = source === "existing" ? await remoteTracks(deps, { stakeId, playlistId: pl.spotifyPlaylistId || null }) : null;
+  const remoteIds = remote ? new Set(remote.map((i) => i.trackId)) : null;
+  const toSync = remoteIds
+    ? [...desired].filter((id) => !remoteIds.has(id)).length + [...managed].filter((id) => !desired.has(id) && remoteIds.has(id)).length
+    : [...desired].filter((id) => !managed.has(id)).length + [...managed].filter((id) => !desired.has(id)).length;
   const integ = integSnap.exists ? integSnap.data() : null;
   const connection = connectionView(integ, clock());
   const songs = songDocs.map((d) => {
@@ -295,8 +330,35 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
       reportCount: s.reportCount || 0,
       revision: s.revision || 0,
       cover: null,
+      fromLink: !!remoteIds && remoteIds.has(d.id) && !managed.has(d.id),
     };
   });
+  if (remote) {
+    // Remote-only tracks (nobody proposed them in the app): never who added them.
+    const known = new Set(songs.map((x) => x.trackId));
+    for (const item of remote) {
+      if (known.has(item.trackId)) continue;
+      known.add(item.trackId);
+      songs.push({
+        trackId: item.trackId,
+        title: item.title || "",
+        artists: item.artists || [],
+        explicit: item.explicit === true,
+        spotifyUrl: spotifyUrlOf(item.trackId),
+        decision: "auto",
+        decisionPrevious: null,
+        reproposed: false,
+        inPlaylist: true,
+        durationMs: item.durationMs ?? null,
+        supporters: 0,
+        supporterList: [],
+        reportCount: 0,
+        revision: 0,
+        cover: item.cover || null,
+        fromLink: true,
+      });
+    }
+  }
   // Requests stay visible after they are matched or dismissed (undoable).
   const requestDocs = await readAll(reader, momentRef.collection("entries").where("kind", "==", "request"));
   const requests = requestDocs
@@ -316,6 +378,9 @@ async function buildManageView(deps, { stakeId, momentRef, moment }) {
   const view = {
     // Admin actions that need `expectedRevision` (recreatePlaylist) read it here.
     momentRevision: moment.revision || 0,
+    source,
+    existingName: source === "existing" ? pl.existingName || null : null,
+    remoteLoaded: source === "created" || !!remote,
     maxPerPerson: maxOf(moment),
     openToParticipants: pl.openToParticipants === true,
     spotifyUrl: pl.spotifyUrl || null,
@@ -346,6 +411,9 @@ async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate =
   if (!recreate) {
     const [m, i] = await Promise.all([momentRef.get(), integRef.get()]);
     const pl = m.exists ? m.data().playlist : null;
+    // A playlist the account already had is never replaced from here: after an
+    // account change the admin links another one or asks for a new one.
+    if (pl?.spotifyPlaylistId && core.playlistSource(pl) === "existing") return { reused: true };
     if (pl?.spotifyPlaylistId && i.exists && i.data().status === "connected" && i.data().accountId === pl.accountId) return { reused: true };
   }
   const result = await sync.withLease(db, momentRef, clock, async (lease) => {
@@ -355,6 +423,7 @@ async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate =
       const moment = playlistOrThrow(momentSnap);
       const pl = moment.playlist || {};
       const integ = integSnap.exists ? integSnap.data() : null;
+      if (!recreate && pl.spotifyPlaylistId && core.playlistSource(pl) === "existing") return { reuse: true };
       if (!integ || integ.status !== "connected")
         throw new HttpsError("failed-precondition", "Collega Spotify per pubblicarla.", {
           reason: integ?.status === "expired" ? "spotify_expired" : "spotify_not_connected",
@@ -367,11 +436,17 @@ async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate =
         ? pl.creationRequestId === requestId && !pl.spotifyPlaylistId
         : !!pl.creationRequestId && !pl.spotifyPlaylistId;
       const creationRequestId = hadId ? pl.creationRequestId : recreate ? requestId : randomUUID();
+      // A new playlist is always the app's own: private, closed to the kids
+      // until the admin opens it, renamed with the moment.
+      const fromExisting = core.playlistSource(pl) === "existing";
       if (!hadId)
         tx.update(momentRef, {
           "playlist.creationRequestId": creationRequestId,
           "playlist.spotifyPlaylistId": null,
           "playlist.spotifyUrl": null,
+          "playlist.source": "created",
+          "playlist.existingName": null,
+          ...(fromExisting ? { "playlist.openToParticipants": false } : {}),
         });
       return { reuse: false, hadId, creationRequestId, accountId: integ.accountId, title: moment.title, integ };
     });
@@ -394,6 +469,9 @@ async function ensureSpotifyPlaylist(deps, { uid, stakeId, momentRef, recreate =
           "playlist.spotifyPlaylistId": found.id,
           "playlist.spotifyUrl": found.url,
           "playlist.accountId": prep.accountId,
+          "playlist.source": "created",
+          "playlist.existingName": null,
+          ...(core.playlistSource(moment.playlist) === "existing" ? { "playlist.openToParticipants": false } : {}),
           ...(recreate ? { revision: moment.revision + 1, updatedAt: Timestamp.fromDate(clock()), updatedBy: uid, lastRequestId: requestId } : {}),
         });
         tx.set(
@@ -482,6 +560,151 @@ function createPlaylistAdmin(deps) {
     return delta;
   }
 
+  const playlistAnswer = (m) => ({
+    revision: m.revision || 0,
+    spotifyUrl: m.playlist?.spotifyUrl || null,
+    source: core.playlistSource(m.playlist),
+    existingName: core.playlistSource(m.playlist) === "existing" ? m.playlist?.existingName || null : null,
+    openToParticipants: m.playlist?.openToParticipants === true,
+  });
+  const momentChanged = () => new HttpsError("aborted", "Il momento è cambiato. Ricarica il programma prima di salvare.");
+  const notConnected = (integ, message) =>
+    new HttpsError("failed-precondition", message, { reason: integ?.status === "expired" ? "spotify_expired" : "spotify_not_connected" });
+
+  // A playlist the connected account already has (pasted link). Owner checked
+  // on Spotify; name, description, visibility and collaborators never change.
+  // Runs under the sync lease, like a creation: a creation or a sync in flight
+  // cannot overwrite it, and a running worker stops at its generation check.
+  async function useExistingPlaylist(uid, input, parent, momentRef) {
+    const integRef = db.doc(`stakes/${input.stakeId}/integrations/spotify`);
+    const stateRef = sync.stateRefOf(momentRef);
+    await readProfile(plainReader(db), db, uid, input.stakeId, true);
+    const [activity, momentSnap, integSnap] = await Promise.all([parent.get(), momentRef.get(), integRef.get()]);
+    if (!activity.exists) throw new HttpsError("not-found", "Attività non trovata.");
+    const moment = playlistOrThrow(momentSnap);
+    if (moment.lastRequestId === input.requestId && moment.updatedBy === uid) return playlistAnswer(moment);
+    const pl = moment.playlist || {};
+    const integ = integSnap.exists ? integSnap.data() : null;
+    if (!integ || integ.status !== "connected") throw notConnected(integ, "Collega Spotify per usare una playlist che hai già.");
+    // Same playlist of the same account already linked: no write, same answer.
+    if (core.playlistSource(pl) === "existing" && pl.spotifyPlaylistId === input.playlistId && pl.accountId === integ.accountId)
+      return playlistAnswer(moment);
+    if (moment.revision !== input.expectedRevision) throw momentChanged();
+    const result = await sync.withLease(db, momentRef, clock, async (lease) => {
+      let found;
+      try {
+        const token = await guardedSpotify(deps, input.stakeId, () =>
+          sync.accessTokenFor({ db, spotify, stakeId: input.stakeId, integration: integ, ref: integRef, clock }),
+        );
+        found = await guardedSpotify(deps, input.stakeId, () => spotify.getPlaylist(token, input.playlistId));
+      } catch (error) {
+        if (error?.name !== "SpotifyError") throw error;
+        if (error.kind === "not_found")
+          throw new HttpsError("failed-precondition", "Non trovo questa playlist su Spotify: controlla il link.", { reason: "playlist_not_found" });
+        if (error.kind === "invalid_grant") throw new HttpsError("failed-precondition", "Ricollega Spotify.", { reason: "spotify_expired" });
+        throw unavailable();
+      }
+      if (!found?.ownerId || found.ownerId !== integ.accountId)
+        throw new HttpsError("failed-precondition", "La playlist deve essere dell'account Spotify collegato.", { reason: "playlist_not_owned" });
+      if (!(await sync.renewLease(db, sync.lockRefOf(momentRef), lease, clock)))
+        throw new HttpsError("aborted", "Operazione in corso, riprova tra poco.", { reason: "busy" });
+      return runTransactionWithRetry(db, async (tx) => {
+        await readProfile(tx, db, uid, input.stakeId, true);
+        const [snap, integNow, stateSnap] = await tx.getAll(momentRef, integRef, stateRef);
+        const current = playlistOrThrow(snap);
+        if (current.lastRequestId === input.requestId && current.updatedBy === uid) return playlistAnswer(current);
+        if (current.revision !== input.expectedRevision) throw momentChanged();
+        const i = integNow.exists ? integNow.data() : null;
+        if (!i || i.status !== "connected" || i.epoch !== integ.epoch || i.accountId !== found.ownerId)
+          throw new HttpsError("aborted", "Il collegamento a Spotify è cambiato. Riprova.", { reason: "busy" });
+        const clockNow = clock();
+        const now = Timestamp.fromDate(clockNow);
+        const playlist = {
+          ...(current.playlist || {}),
+          spotifyPlaylistId: input.playlistId,
+          spotifyUrl: core.playlistUrlOf(input.playlistId),
+          accountId: i.accountId,
+          source: "existing",
+          existingName: found.name || null,
+          creationRequestId: null,
+          openToParticipants: true,
+        };
+        const revision = current.revision + 1;
+        tx.update(momentRef, {
+          "playlist.spotifyPlaylistId": playlist.spotifyPlaylistId,
+          "playlist.spotifyUrl": playlist.spotifyUrl,
+          "playlist.accountId": playlist.accountId,
+          "playlist.source": "existing",
+          "playlist.existingName": playlist.existingName,
+          "playlist.creationRequestId": null,
+          "playlist.openToParticipants": true,
+          revision,
+          updatedAt: now,
+          updatedBy: uid,
+          lastRequestId: input.requestId,
+        });
+        // New generation: the worker drops the old managed rows and adds the
+        // proposals already made; a block of the previous playlist is gone.
+        const st = stateSnap.exists ? stateSnap.data() : {};
+        tx.set(
+          stateRef,
+          {
+            syncedRevision: 0,
+            syncedName: null,
+            syncState: "pending",
+            syncError: null,
+            nextSyncAt: now,
+            desiredRevision: (st.desiredRevision || 0) + 1,
+          },
+          { merge: true },
+        );
+        return playlistAnswer({ ...current, revision, playlist });
+      });
+    });
+    if (result === null) throw new HttpsError("aborted", "Operazione in corso, riprova tra poco.", { reason: "busy" });
+    return result;
+  }
+
+  // Back to a playlist made by the app. In a draft the publication creates it;
+  // otherwise it is created now. The tracks already added stay on the playlist
+  // of before (new generation: managedUris restart). A retry with the same
+  // requestId finishes a creation that failed after the switch.
+  async function useNewPlaylist(uid, input, parent, momentRef) {
+    const integRef = db.doc(`stakes/${input.stakeId}/integrations/spotify`);
+    await readProfile(plainReader(db), db, uid, input.stakeId, true);
+    const activity = await parent.get();
+    if (!activity.exists) throw new HttpsError("not-found", "Attività non trovata.");
+    await runTransactionWithRetry(db, async (tx) => {
+      await readProfile(tx, db, uid, input.stakeId, true);
+      const [snap, integSnap] = await tx.getAll(momentRef, integRef);
+      const moment = playlistOrThrow(snap);
+      if (moment.lastRequestId === input.requestId && moment.updatedBy === uid) return;
+      if (moment.revision !== input.expectedRevision) throw momentChanged();
+      if (core.playlistSource(moment.playlist) !== "existing")
+        throw new HttpsError("failed-precondition", "La playlist è già una playlist nuova del sito.", { reason: "not_existing" });
+      const integ = integSnap.exists ? integSnap.data() : null;
+      if (moment.status !== "draft" && (!integ || integ.status !== "connected"))
+        throw notConnected(integ, "Collega Spotify per creare la playlist.");
+      tx.update(momentRef, {
+        "playlist.spotifyPlaylistId": null,
+        "playlist.spotifyUrl": null,
+        "playlist.accountId": null,
+        "playlist.source": "created",
+        "playlist.existingName": null,
+        "playlist.creationRequestId": null,
+        "playlist.openToParticipants": false,
+        revision: moment.revision + 1,
+        updatedAt: Timestamp.fromDate(clock()),
+        updatedBy: uid,
+        lastRequestId: input.requestId,
+      });
+    });
+    const after = playlistOrThrow(await momentRef.get());
+    if (after.status !== "draft" && !after.playlist?.spotifyPlaylistId)
+      await ensureSpotifyPlaylist(deps, { uid, stakeId: input.stakeId, momentRef });
+    return playlistAnswer(playlistOrThrow(await momentRef.get()));
+  }
+
   return async function handleAdmin({ uid, input }) {
     const parent = db.doc(activityPath(input)),
       momentRef = parent.collection("moments").doc(input.momentId);
@@ -512,6 +735,9 @@ function createPlaylistAdmin(deps) {
       const after = (await momentRef.get()).data();
       return { revision: after.revision, spotifyUrl: after.playlist?.spotifyUrl || null };
     }
+
+    if (input.action === "useExistingPlaylist") return useExistingPlaylist(uid, input, parent, momentRef);
+    if (input.action === "useNewPlaylist") return useNewPlaylist(uid, input, parent, momentRef);
 
     if (input.action === "searchSongs") {
       // Admin search (match flow): same proxy, cache, pause and rate limit as the
@@ -760,8 +986,18 @@ function createPlaylistParticipant(deps) {
     const [momentSnap, profile, rows] = await Promise.all([momentRef.get(), readProfile(reader, db, uid, input.stakeId), readPeopleRows(reader, parent, uid)]);
     const moment = playlistOrThrow(momentSnap);
     const people = peopleFromRows(rows, uid);
-    const v = await participantPlaylistView(reader, { momentRef, moment, rows, people, uid, profile, now, privateOnly: !visibleToParticipants(moment, now) });
-    await attachCovers(deps, { stakeId: input.stakeId, playlistId: moment.playlist?.spotifyPlaylistId || null }, v.songs, v.mine);
+    const privateOnly = !visibleToParticipants(moment, now);
+    const v = await participantPlaylistView(reader, { momentRef, moment, rows, people, uid, profile, now, privateOnly });
+    const playlistId = moment.playlist?.spotifyPlaylistId || null;
+    if (!privateOnly && v.source === "existing") {
+      // The whole Spotify playlist, the tracks added through the link included.
+      const remote = await remoteTracks(deps, { stakeId: input.stakeId, playlistId });
+      if (remote) {
+        v.songs = core.mergeRemoteTracklist(v.songs, remote);
+        v.remoteLoaded = true;
+      }
+    }
+    await attachCovers(deps, { stakeId: input.stakeId, playlistId }, v.songs, v.mine);
     return v;
   }
 
@@ -890,7 +1126,7 @@ function createPlaylistParticipant(deps) {
     if (!isMomentRegistrationActive(registration.data()))
       throw new HttpsError("failed-precondition", "L'iscrizione all'attività non è attiva.");
     if (!isParticipationOpen(moment, now)) throw new HttpsError("failed-precondition", "Le proposte sono chiuse.", { reason: "closed" });
-    return { replay: false };
+    return { replay: false, moment };
   }
 
   async function proposeSong(uid, input, now) {
@@ -900,6 +1136,13 @@ function createPlaylistParticipant(deps) {
     if (!songDoc.exists && !pre.replay) {
       limiter(uid); // unknown songs cost a Spotify lookup: same limit as the search
       meta = await guardedSpotify(deps, input.stakeId, () => spotify.getTrack(input.trackId)).catch(mapSpotify);
+    }
+    // A playlist the account already had: is the track already on Spotify (added
+    // through the link)? Cached remote read, best effort: unknown = not there.
+    let onRemote = false;
+    if (!pre.replay && core.playlistSource(pre.moment.playlist) === "existing") {
+      const remote = await remoteTracks(deps, { stakeId: input.stakeId, playlistId: pre.moment.playlist?.spotifyPlaylistId || null });
+      onRemote = !!remote && remote.some((i) => i.trackId === input.trackId);
     }
     return runTransactionWithRetry(db, async (tx) => {
       const base = await loadBase(tx, uid, input, now, { visible: true });
@@ -913,15 +1156,18 @@ function createPlaylistParticipant(deps) {
       const rows = await readPeopleRows(tx, base.parent, uid);
       if (!actorCanSearch(base.profile, rows, uid, now))
         throw new HttpsError("failed-precondition", "Spotify permette la ricerca da 14 anni in su: scrivi titolo e cantante.", { reason: "under_age" });
+      // Already in the playlist (from the site or through the link): the
+      // proposal is a +1 that never uses the cap.
+      const alreadyInPlaylist = core.isInPlaylist(song) || onRemote;
       if (current?.status === "active") {
         // Already supporting: a no-op, never a second +1.
-        const result = { entry: entryResult(entryRef.id, current, song) };
+        const result = { entry: entryResult(entryRef.id, current, song), alreadyInPlaylist };
         writeReceipt(tx, base, uid, input, { entryId: entryRef.id, trackId: input.trackId, noop: true, result });
         return result;
       }
       assertOpen(base, now);
       if (!song && !meta) throw new HttpsError("aborted", "Riprova.");
-      await assertCap(tx, base, input.registrationId);
+      if (!alreadyInPlaylist) await assertCap(tx, base, input.registrationId);
       const outcome = core.proposalOutcome(song, (song || meta).explicit === true);
       const ts = Timestamp.fromDate(now);
       const nextSong = {
@@ -943,6 +1189,7 @@ function createPlaylistParticipant(deps) {
         trackId: input.trackId,
         status: "active",
         withdrawnReason: null,
+        capExempt: alreadyInPlaylist,
         revision: (current?.revision || 0) + 1,
         lastRequestId: input.requestId,
         lastRequestAction: "proposeSong",
@@ -955,7 +1202,7 @@ function createPlaylistParticipant(deps) {
       else tx.create(entryRef, patch);
       sync.fenceRegistration(tx, base.momentRef, input.registrationId);
       if (core.isInPlaylist(song) !== nextSong.inPlaylist) sync.bumpDesired(tx, base.momentRef, base.stateSnap, now);
-      const result = { entry: entryResult(entryRef.id, patch, nextSong) };
+      const result = { entry: entryResult(entryRef.id, patch, nextSong), alreadyInPlaylist };
       writeReceipt(tx, base, uid, input, { entryId: entryRef.id, trackId: input.trackId, entryAfter: patch.revision, songRevisionAfter: nextSong.revision, result });
       return result;
     });
@@ -1094,7 +1341,9 @@ function createPlaylistParticipant(deps) {
       }
       if (loaded.current.status !== "withdrawn" || loaded.current.withdrawnReason !== "participant") throw changedError();
       assertOpen(base, now);
-      await assertCap(tx, base, input.registrationId); // never a way around the cap
+      // Never a way around the cap; an entry born on a song already in the
+      // playlist keeps its exemption.
+      if (loaded.current.capExempt !== true) await assertCap(tx, base, input.registrationId);
       const patch = { status: "active", withdrawnReason: null, revision: (loaded.current.revision || 0) + 1, updatedAt: ts };
       tx.update(loaded.entryRef, patch);
       let nextSong = loaded.song;

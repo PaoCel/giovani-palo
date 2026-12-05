@@ -12,7 +12,7 @@ export function createFakeSpotify() {
   const fake = {
     SpotifyError,
     tracks: new Map(),
-    playlists: new Map(), // id -> { items: string[], description, name }
+    playlists: new Map(), // id -> { items: string[], description, name, ownerId }
     calls: [],
     failures: new Map(), // method -> [error, ...]
     hooks: new Map(), // method -> async (args) => void  (runs before the effect)
@@ -46,6 +46,44 @@ export function createFakeSpotify() {
     },
     remote(playlistId) {
       return fake.playlists.get(playlistId)?.items || [];
+    },
+    // Catalogue metadata for a track id: a `tid(n)` id gets the same metadata as
+    // addTrack(n); any other id gets generic metadata.
+    ensureTrack(trackId) {
+      if (fake.tracks.has(trackId)) return trackId;
+      const n = /^T0*(\d+)$/u.exec(trackId)?.[1];
+      if (n && tid(Number(n)) === trackId) return fake.addTrack(Number(n));
+      fake.tracks.set(trackId, {
+        trackId,
+        uri: `spotify:track:${trackId}`,
+        title: `Brano ${trackId.slice(-4)}`,
+        artists: [`Artista ${trackId.slice(-4)}`],
+        albumId: `alb${trackId.slice(-4)}`,
+        explicit: false,
+        durationMs: 200000,
+        spotifyUrl: `https://open.spotify.com/track/${trackId}`,
+        cover: { small: `https://img/${trackId}/64`, large: `https://img/${trackId}/300` },
+      });
+      return trackId;
+    },
+    // A playlist the connected (or another) account already has, already full.
+    seedExistingPlaylist({ id, ownerId = fake.account.id, name = "Playlist esistente", trackIds = [] }) {
+      const items = trackIds.map((t) => fake.ensureTrack(typeof t === "number" ? tid(t) : t));
+      fake.playlists.set(id, { items, description: "", name, ownerId, public: true, collaborative: false });
+      return id;
+    },
+    // Someone with the Spotify link adds a track (no call log: not the app).
+    externalAdd(playlistId, trackId) {
+      const p = fake.playlists.get(playlistId);
+      if (!p) throw new Error(`playlist sconosciuta: ${playlistId}`);
+      p.items.push(fake.ensureTrack(typeof trackId === "number" ? tid(trackId) : trackId));
+    },
+    // Someone with the link removes a track: every copy, like Spotify's DELETE.
+    externalRemove(playlistId, trackId) {
+      const p = fake.playlists.get(playlistId);
+      if (!p) throw new Error(`playlist sconosciuta: ${playlistId}`);
+      const id = typeof trackId === "number" ? tid(trackId) : trackId;
+      p.items = p.items.filter((t) => t !== id);
     },
   };
   async function enter(method, args) {
@@ -92,7 +130,7 @@ export function createFakeSpotify() {
     async createPlaylist(token, { name, description }) {
       await enter("createPlaylist", { name, description });
       const id = `PL${fake.nextPlaylist++}`;
-      fake.playlists.set(id, { items: [], description, name });
+      fake.playlists.set(id, { items: [], description, name, ownerId: fake.account.id, public: false, collaborative: false });
       lost("createPlaylist");
       return { id, url: `https://open.spotify.com/playlist/${id}` };
     },
@@ -101,11 +139,33 @@ export function createFakeSpotify() {
       for (const [id, p] of fake.playlists) if (p.description.includes(marker)) return { id, url: `https://open.spotify.com/playlist/${id}` };
       return null;
     },
+    async getPlaylist(token, id) {
+      await enter("getPlaylist", { id });
+      const p = fake.playlists.get(id);
+      if (!p) throw new SpotifyError("not_found", { status: 404 });
+      return { id, name: p.name, ownerId: p.ownerId ?? fake.account.id, url: `https://open.spotify.com/playlist/${id}` };
+    },
     async listPlaylistItems(token, id) {
       await enter("listPlaylistItems", { id });
       const p = fake.playlists.get(id);
       if (!p) throw new SpotifyError("not_found", { status: 404 });
-      return p.items.map((trackId) => ({ trackId, uri: `spotify:track:${trackId}`, cover: null }));
+      return p.items.map((trackId) => {
+        const t = fake.tracks.get(trackId);
+        return {
+          trackId,
+          uri: `spotify:track:${trackId}`,
+          title: t?.title || "",
+          artists: t?.artists || [],
+          explicit: t?.explicit === true,
+          durationMs: t?.durationMs ?? null,
+          cover: t?.cover || null,
+        };
+      });
+    },
+    // Remote tracklist: no cache in the fake (the real client caches 10 minutes).
+    async getPlaylistTracks({ playlistId }) {
+      await enter("getPlaylistTracks", { playlistId });
+      return fake.listPlaylistItems(null, playlistId);
     },
     async addItems(token, id, uris) {
       await enter("addItems", { id, uris });
