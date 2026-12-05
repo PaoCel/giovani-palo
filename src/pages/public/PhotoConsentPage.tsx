@@ -38,7 +38,9 @@ export function PhotoConsentPage() {
           <p>
             Il consenso per uso interno copre fotografie e immagini impiegate in comunicazioni
             riservate all&apos;organizzazione, riepiloghi delle attività, condivisioni interne,
-            documentazione logistica e archivi operativi collegati all&apos;evento.
+            documentazione logistica e archivi operativi collegati all&apos;evento. Comprende
+            l&apos;album dell&apos;attività sul sito, visibile solo ai membri del palo con un
+            account.
           </p>
         </div>
       </SectionCard>
@@ -50,7 +52,7 @@ export function PhotoConsentPage() {
         <div className="surface-panel surface-panel--subtle">
           <p>
             Il consenso per uso pubblico riguarda l&apos;eventuale pubblicazione di immagini
-            selezionate su canali aperti come siti, locandine, social o altri materiali pubblici
+            selezionate su canali aperti come le pagine pubbliche del sito, locandine, social o altri materiali pubblici
             dell&apos;organizzazione. Il mancato consenso non blocca l&apos;iscrizione
             all&apos;attività.
           </p>

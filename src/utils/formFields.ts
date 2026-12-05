@@ -1,4 +1,5 @@
 import type { StandardFieldKey, StandardFieldOverrides } from "@/types";
+import { TRANSPORT_OPTIONS } from "@/utils/transport";
 
 export interface StandardFieldDefinition {
   key: StandardFieldKey;
@@ -50,21 +51,15 @@ export const standardFieldDefinitions: StandardFieldDefinition[] = [
   },
   {
     key: "transportMode",
-    // "Passaggio" da solo non diceva se lo si chiede o lo si offre: le voci
-    // ora sono in prima persona, così l'organizzazione sa subito chi deve
-    // caricare in auto e chi ha un posto libero.
-    label: "Come arrivi?",
-    helpText: "Se ti serve un passaggio scrivilo qui: organizziamo noi le auto.",
+    // Paolo, 2026-12-05: «Come arrivi?» non aveva "con mezzo proprio" e
+    // l'unica voce simile («Posso dare un passaggio») impegnava i dirigenti a
+    // offrirlo. Conta solo sapere chi resta a piedi e chi ci pensa: le voci
+    // si capiscono anche da sole nell'Excel e nella vista del dirigente. Le
+    // risposte vecchie restano valide (vedi `transportNeedsHelp`).
+    label: "Ti serve un passaggio per venire?",
+    helpText: "",
     inputType: "select",
-    options: [
-      "Non lo so ancora",
-      "Vengo con la mia famiglia",
-      "Ho bisogno di un passaggio",
-      "Posso dare un passaggio ad altri",
-      "Pullman organizzato",
-      "Treno",
-      "Altro",
-    ],
+    options: [...TRANSPORT_OPTIONS],
   },
   {
     key: "roomPreference1Name",
@@ -107,13 +102,15 @@ export const standardFieldDefinitions: StandardFieldDefinition[] = [
   {
     key: "photoInternalConsent",
     label: "Consenso foto uso interno",
-    helpText: "Autorizzo l'uso interno delle immagini secondo la comunicazione dedicata.",
+    helpText:
+      "Album dell'attività sul sito, visibile solo ai membri del palo con un account, e materiale per le famiglie partecipanti.",
     inputType: "checkbox",
   },
   {
     key: "photoPublicConsent",
     label: "Consenso foto uso pubblico",
-    helpText: "Autorizzo l'uso pubblico delle immagini secondo la comunicazione dedicata.",
+    helpText:
+      "Pagine pubbliche del sito, social media e materiale promozionale del palo. Facoltativo: senza, ti iscrivi lo stesso.",
     inputType: "checkbox",
   },
   {

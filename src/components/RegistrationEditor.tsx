@@ -234,6 +234,13 @@ function getInitialValues(
       continue;
     }
 
+    // Il comune del profilo (lo chiede «I tuoi dati» al genitore): senza,
+    // il modulo lo richiedeva vuoto a ogni attività anche a chi l'aveva dato.
+    if (standardFieldKey === "city") {
+      answers[standardFieldKey] = session?.profile.city || "";
+      continue;
+    }
+
     answers[standardFieldKey] = "";
   }
 
@@ -1085,6 +1092,12 @@ export function RegistrationEditor({
                 {option}
               </option>
             ))}
+            {/* Risposta data con voci che non esistono più (es. «Come arrivi?»
+                fino al 2026-12-05): resta visibile finché non la si cambia,
+                invece di sembrare vuota e partire lo stesso. */}
+            {typeof value === "string" && value && !field.options?.includes(value) ? (
+              <option value={value}>{value}</option>
+            ) : null}
           </select>
           {renderFieldHint(field.key, field.helpText)}
         </label>
@@ -1579,7 +1592,8 @@ export function RegistrationEditor({
                       <strong>Acconsento alla realizzazione di foto e video</strong>
                       <small>
                         Foto e video realizzati durante l&apos;attività per uso interno
-                        e documentazione (album dell&apos;attività, materiale per le famiglie
+                        e documentazione (album dell&apos;attività sul sito, visibile solo ai
+                        membri del palo con un account, e materiale per le famiglie
                         partecipanti).
                       </small>
                     </span>
@@ -1599,9 +1613,9 @@ export function RegistrationEditor({
                     <span>
                       <strong>Acconsento alla pubblicazione su canali pubblici</strong>
                       <small>
-                        Pubblicazione delle immagini su sito web, social media e materiale
-                        promozionale dell&apos;Organizzazione. Consenso separato e
-                        facoltativo.
+                        Pubblicazione delle immagini sulle pagine pubbliche del sito, sui
+                        social media e nel materiale promozionale del palo.
+                        Consenso separato e facoltativo.
                       </small>
                     </span>
                   </label>
