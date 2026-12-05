@@ -497,3 +497,64 @@ test("cleanup attività attraversa più lotti da200 senza lasciare orfani", asyn
   await cleanupDeletedMomentsActivity(db, { stakeId, activityId: a.id });
   assert.equal((await a.ref.collection("moments").listDocuments()).length, 0);
 });
+
+// publishedMoments counter on the activity doc (Admin SDK reads, no client rules involved).
+const publishedCount = async a => (await a.ref.get()).get("publishedMoments") ?? 0;
+const act = (a, action, m, revision, extra = {}) =>
+  admin(actors.admin, a.id, { action, momentId: m.id, requestId: requestId(), expectedRevision: revision, ...extra });
+
+test("publishedMoments: un momento in bozza non è contato", async () => {
+  const a = await activity();
+  assert.equal(await publishedCount(a), 0);
+  await save(a);
+  assert.equal(await publishedCount(a), 0);
+});
+test("publishedMoments: publish sale a 1, il secondo momento a 2", async () => {
+  const a = await activity();
+  await published(a);
+  assert.equal(await publishedCount(a), 1);
+  await published(a);
+  assert.equal(await publishedCount(a), 2);
+});
+test("publishedMoments: hide scende di 1, show risale", async () => {
+  const a = await activity();
+  const m1 = await published(a), m2 = await published(a);
+  assert.equal(await publishedCount(a), 2);
+  const hidden = await act(a, "hide", m1, m1.revision);
+  assert.equal(await publishedCount(a), 1);
+  await act(a, "show", m1, hidden.moment.revision);
+  assert.equal(await publishedCount(a), 2);
+  // Saving a published moment (no status change) leaves the counter alone.
+  await admin(actors.admin, a.id, { action: "save", momentId: m2.id, requestId: requestId(), expectedRevision: m2.revision, fields: fields({ title: "Titolo nuovo" }) });
+  assert.equal(await publishedCount(a), 2);
+});
+test("publishedMoments: replay con lo stesso requestId non conta due volte", async () => {
+  const a = await activity();
+  const saved = await save(a);
+  const publish = { action: "publish", momentId: saved.moment.id, requestId: requestId(), expectedRevision: saved.moment.revision };
+  const first = await admin(actors.admin, a.id, publish);
+  await admin(actors.admin, a.id, publish);
+  assert.equal(await publishedCount(a), 1);
+  const hide = { action: "hide", momentId: saved.moment.id, requestId: requestId(), expectedRevision: first.moment.revision };
+  await admin(actors.admin, a.id, hide);
+  await admin(actors.admin, a.id, hide);
+  assert.equal(await publishedCount(a), 0);
+  // Concurrent double tap with the same requestId counts once too.
+  const b = await activity(), s2 = await save(b);
+  const p2 = { action: "publish", momentId: s2.moment.id, requestId: requestId(), expectedRevision: s2.moment.revision };
+  await Promise.allSettled([admin(actors.admin, b.id, p2), admin(actors.admin, b.id, p2)]);
+  assert.equal(await publishedCount(b), 1);
+});
+test("publishedMoments: delete di un momento nascosto o in bozza non cambia il contatore", async () => {
+  const a = await activity();
+  const keep = await published(a), m = await published(a);
+  const hidden = await act(a, "hide", m, m.revision);
+  assert.equal(await publishedCount(a), 1);
+  await act(a, "delete", m, hidden.moment.revision);
+  assert.equal((await a.moment(m.id).get()).exists, false);
+  assert.equal(await publishedCount(a), 1);
+  const draft = await save(a);
+  await act(a, "delete", draft.moment, draft.moment.revision);
+  assert.equal(await publishedCount(a), 1);
+  assert.ok(keep.id);
+});

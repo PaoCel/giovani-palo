@@ -479,6 +479,16 @@ function createMomentsAdminHandler({
       };
       if (previous) tx.update(ref, patch);
       else tx.create(ref, patch);
+      // Published-moment counter on the activity: the client shows the program
+      // skeleton only when there is something to wait for. Same transaction as
+      // the status change, so replays (lastRequestId) never count twice.
+      const publishedDelta =
+        Number((patch.status ?? previous?.status) === "published") -
+        Number(previous?.status === "published");
+      if (publishedDelta)
+        tx.update(parent, {
+          publishedMoments: FieldValue.increment(publishedDelta),
+        });
       if (
         previous?.type === "playlist" &&
         previous.playlist?.spotifyPlaylistId &&

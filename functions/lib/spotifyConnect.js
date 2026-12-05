@@ -21,6 +21,7 @@ const CANDIDATE_TTL_MS = 15 * 60 * 1000;
 const ALLOWED_ORIGINS = [
   "https://gugditalia.it",
   "https://giovani-palo.web.app",
+  "https://demo.gugditalia.it",
   "http://127.0.0.1:5173",
 ];
 const STATE_PATTERN = /^[A-Za-z0-9_-]{43}$/u;
