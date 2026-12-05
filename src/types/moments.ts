@@ -138,6 +138,8 @@ export interface PlaylistSong {
   artists: string[];
   explicit: boolean;
   spotifyUrl: string;
+  /** For "N canzoni · M min"; null when Spotify did not give it. */
+  durationMs: number | null;
   supporters: number;
   /** registrationIds of the caller's people that added it. */
   mine: string[];
@@ -187,6 +189,8 @@ export interface SongSearchResult {
   artists: string[];
   explicit: boolean;
   spotifyUrl: string;
+  /** Present on the admin search. */
+  durationMs?: number | null;
   cover: SongCover | null;
   inPlaylist: boolean;
   supporters: number;
@@ -206,16 +210,28 @@ export interface PlaylistEntryResult {
   inPlaylist: boolean;
 }
 
+/**
+ * Callables. Playlist actions go ONLY to these two (they declare the Spotify
+ * secrets); `momentsAdmin` / `momentsParticipant` stay for info and turni and
+ * refuse playlist actions with reason `use_playlist_admin`. The participant
+ * `context` of `momentsParticipant` still returns `playlistView`, but always
+ * without covers (it never calls Spotify).
+ */
+export const PLAYLIST_ADMIN_CALLABLE = "playlistAdmin";
+export const PLAYLIST_PARTICIPANT_CALLABLE = "playlistParticipant";
+
 type PlaylistBase = { momentId: string };
 export type PlaylistParticipantRequest =
   | (PlaylistBase & { action: "searchSongs"; q: string; page?: 0 | 1 })
+  /** The refreshed view WITH covers (fetched within ~1.5 s, null on timeout). Answer: `{ playlist: PlaylistParticipantView }`. */
+  | (PlaylistBase & { action: "covers" })
   | (PlaylistBase & { action: "proposeSong"; registrationId: string; trackId: string; requestId: string })
   | (PlaylistBase & { action: "requestSong"; registrationId: string; title: string; artist: string; requestId: string })
   | (PlaylistBase & { action: "withdrawSong"; registrationId: string; entryId: string; requestId: string })
   /** `undoOf` = the requestId of the action to undo (propose/request, or withdraw). */
   | (PlaylistBase & { action: "undoWithdraw" | "undoPropose"; registrationId: string; undoOf: string; requestId: string })
   | (PlaylistBase & { action: "reportSong" | "unreportSong"; registrationId: string; trackId: string; requestId: string });
-// Sent to momentsParticipant together with stakeId and activityId.
+// Sent to playlistParticipant together with stakeId and activityId.
 
 export interface SearchSongsResponse {
   results: SongSearchResult[];
@@ -238,6 +254,7 @@ export interface ManageSong {
   artists: string[];
   explicit: boolean;
   spotifyUrl: string;
+  durationMs: number | null;
   decision: SongDecision;
   decisionPrevious: SongDecision | null;
   /** Proposed again after being rejected/removed ("Riproposta"). */
@@ -289,9 +306,11 @@ export interface PlaylistManageView {
   songs: ManageSong[];
   requests: ManageRequest[];
 }
-// Sent to momentsAdmin together with stakeId and activityId.
+// Sent to playlistAdmin together with stakeId and activityId.
 export type PlaylistAdminRequest =
   | (PlaylistBase & { action: "manage" })
+  /** Admin of the stake only, no enrollment; same proxy, cache, pause and rate limit as the participants' search. Answer: SearchSongsResponse. */
+  | (PlaylistBase & { action: "searchSongs"; q: string; page?: 0 | 1 })
   | (PlaylistBase & {
       action: "approve" | "backToPending" | "reject" | "remove" | "restore";
       trackId: string;

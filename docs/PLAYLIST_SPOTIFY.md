@@ -334,6 +334,9 @@ review diventano test (crash controllati, concorrenza, cambio account).
    può ritirare e segnalare, non aggiungere. "Riapri" = chiusura spostata in
    avanti dall'admin. Se la playlist era stata aperta ai ragazzi, il link può
    essere già uscito: la spec non promette il contrario.
+   Un momento nascosto si allinea comunque: lo scatta il trigger sul documento
+   di stato e lo raccoglie lo sweep ogni 5 minuti (la query non guarda lo stato
+   di visibilità del momento).
 5. **Richieste scritte a mano.** Entry `kind: request` con stato
    `open | matched | dismissed`. `matchRequest` (dirigente) conserva la
    richiesta (`matchedTrackId`), crea o riusa l'entry `track` della stessa
@@ -344,7 +347,7 @@ review diventano test (crash controllati, concorrenza, cambio account).
 6. **Età.** Il server applica la guardia per età dell'**utente che agisce** a
    `searchSongs` e `proposeSong`; data di nascita assente o non valida ⇒
    trattata come sotto i 14. Funzione nuova accanto a `adultAge.js`.
-7. **Segnalazioni** in `moments/{m}/reports/{trackId}__{uid}`, separate dalle
+7. **Segnalazioni** in `moments/{m}/songReports/{trackId}__{uid}` (non `reports`: è già della galleria), separate dalle
    entries: non consumano tetto né sostegni; "Annulla segnalazione".
    `songs.reportCount` mantenuto in transazione.
 8. **Mercato** `market=IT` in ricerca e lookup, anche nella chiave di cache.
@@ -355,7 +358,9 @@ review diventano test (crash controllati, concorrenza, cambio account).
    remoto (URI presenti ⇒ gestiti). Lease di 2 minuti con `fence` crescente,
    ricontrollata prima di ogni chiamata in scrittura; timeout per chiamata 10 s.
    Duplicati di un URI gestito ⇒ DELETE dell'URI e un solo POST.
-   `generation` = `epoch` del collegamento + id della playlist: il commit di
+   `generation` = id dell'account Spotify + id della playlist (l'`epoch` del
+   collegamento è solo una fence: riconnettere lo stesso account non perde i
+   `managedUris`): il commit di
    `syncedRevision` avviene in transazione solo se la generazione non è
    cambiata; con un account nuovo playlist e `managedUris` ripartono da zero.
    La creazione della playlist passa dalla stessa lease. Un URI gestito non più
@@ -372,3 +377,32 @@ review diventano test (crash controllati, concorrenza, cambio account).
     persona, `ActivityProgram.tsx:246`) si adattano a più entries per
     iscrizione, con paginazione. `ownership_changed` resta gestito dal
     riconciliatore anche per le entries `playlist`.
+
+
+## Aggiornamenti dopo la terza review (2026-12-05)
+
+- **Callable.** Le azioni playlist stanno solo in `playlistAdmin` e
+  `playlistParticipant` (con i secret `SPOTIFY_*`); `momentsAdmin` e
+  `momentsParticipant` restano per info e turni, senza secret, e rifiutano le
+  azioni playlist con `reason: use_playlist_admin`. Il `context` di
+  `momentsParticipant` restituisce `playlistView` senza copertine. Le copertine
+  arrivano dall'azione `covers` di `playlistParticipant` (entro 1,5 s, altrimenti
+  `null`). `searchSongs` esiste anche per l'admin (nessuna iscrizione).
+- **Stato di sync fuori dal momento**: `moments/{m}/playlistState/sync`
+  (`desiredRevision`, `syncedRevision`, `syncedName`, `syncState`, `syncError`,
+  `nextSyncAt`) e `playlistState/fence_{registrationId}` (serializza il tetto
+  per iscrizione). I ragazzi non scrivono più il documento del momento. Il
+  trigger ascolta il documento di stato; lo sweep interroga
+  `nextSyncAt <= ora` ordinato per `nextSyncAt` (indice collection group),
+  così chi è in backoff non affama gli altri.
+- **Ricevute admin** in `receipts/admin_{requestId}`: la stessa `requestId` dopo
+  azioni successive restituisce il risultato originale.
+- **Proposte tolte da un dirigente** restano nella vista del ragazzo
+  (`decision` `rejected`/`removed`), non contano nel tetto, e "Ritira" le chiude
+  per sempre (un Ripristina non le riporta). Un'iscrizione annullata o un
+  account cancellato le ritaglia come `registration_inactive`/`account_deleted`.
+- **Annulla un ritiro** su una canzone nel frattempo rifiutata o tolta è una
+  riproposta: torna `pending` con `decisionPrevious`.
+- **Creazione e ricreazione** controllano i permessi prima di lease e Spotify;
+  la ricreazione usa la `requestId` come id di creazione (idempotente, ritrovata
+  dal marcatore). Le canzoni non ancora note passano dal limite di 15 al minuto.
