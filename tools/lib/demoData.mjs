@@ -176,7 +176,7 @@ function pendingState({ parentName, parentEmail, tokenId, now, expiresAt }) {
   };
 }
 
-function registrationDoc({
+export function registrationDoc({
   firstName,
   lastName,
   genderRoleCategory,
