@@ -22,6 +22,7 @@ after(() => h.close());
 // Fresh activity + moment + enrolled people for each test.
 async function setup(fields = {}, who = [TEEN]) {
   h.setTime(h.NOW.toISOString());
+  h.makeHandlers(); // fresh search limiter: the fake clock stands still between tests
   const a = await h.activity();
   const m = await h.playlistMoment(a, fields);
   const regs = {};
@@ -91,12 +92,13 @@ test("ragazzo >=14: cerca e aggiunge; la canzone entra in playlist e sul fake do
   assert.deepEqual(r.playlist.songs[0].cover, fake.tracks.get(t).cover, "copertina sempre presente");
   assert.equal(r.playlist.usage[0].used, 1);
   const data = await h.momentData(a, m);
-  assert.ok(data.playlist.desiredRevision > data.playlist.syncedRevision);
+  const pending = await h.stateData(a, m);
+  assert.ok(pending.desiredRevision > (pending.syncedRevision || 0));
   await h.runSync(a, m);
   assert.deepEqual(fake.remote(data.playlist.spotifyPlaylistId), [t]);
-  const synced = await h.momentData(a, m);
-  assert.equal(synced.playlist.syncState, "ok");
-  assert.equal(synced.playlist.syncedRevision, synced.playlist.desiredRevision);
+  const synced = await h.stateData(a, m);
+  assert.equal(synced.syncState, "ok");
+  assert.equal(synced.syncedRevision, synced.desiredRevision);
 });
 test("canzone esplicita: in attesa, non in playlist, l'admin approva e poi la sync la aggiunge", async () => {
   const { a, m, reg } = await setup();
@@ -124,8 +126,6 @@ test("tetto: due richieste insieme sull'ultimo posto, una sola passa; +1 insieme
   const results = await Promise.allSettled([h.propose(TEEN, a, m, reg, tid(1)), h.propose(TEEN, a, m, reg, tid(2))]);
   assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
   assert.equal(results.find((r) => r.status === "rejected").reason.details.reason, "cap_reached");
-  const reg2 = `user_${TEEN2.uid}`;
-  await Promise.all([h.propose(TEEN2, a, m, reg2, tid(9)), h.propose(TEEN, a, (await setup({}, [TEEN, TEEN2])).m, `user_${TEEN.uid}`, tid(9)).catch(() => {})]);
   const b = await setup({ maxPerPerson: null }, [TEEN, TEEN2]);
   await Promise.all([h.propose(TEEN, b.a, b.m, b.regs[TEEN.uid], tid(9)), h.propose(TEEN2, b.a, b.m, b.regs[TEEN2.uid], tid(9))]);
   assert.equal((await h.song(b.a, b.m, tid(9))).supporters, 2);
@@ -188,8 +188,16 @@ test("moderazione: Rifiuta e Rimuovi ritirano le entries (moderated), Riporta/Ri
   const restored = await h.moderate(a, m, "restore", tid(1));
   assert.deepEqual([restored.decision, restored.supporters], ["auto", 2], "sostenitori di prima, fuori tetto");
   assert.equal((await h.entry(a, m, `${reg}__${tid(1)}`)).status, "active");
-  // explicit song: pending -> rejected -> backToPending
-  await h.propose(TEEN2, a, m, `user_${TEEN2.uid}`, tid(30)).catch(() => {});
+  // explicit song: pending -> rejected (entry out) -> backToPending (entry back)
+  const reg2 = `user_${TEEN2.uid}`;
+  await h.participate(TEEN2, a.id, { action: "withdrawSong", momentId: m.id, registrationId: reg2, entryId: `${reg2}__${tid(1)}`, requestId: h.requestId() });
+  await h.propose(TEEN2, a, m, reg2, tid(30));
+  const rejected = await h.moderate(a, m, "reject", tid(30));
+  assert.deepEqual([rejected.decision, rejected.supporters], ["rejected", 0]);
+  assert.deepEqual([(await h.entry(a, m, `${reg2}__${tid(30)}`)).status, (await h.entry(a, m, `${reg2}__${tid(30)}`)).withdrawnReason], ["withdrawn", "moderated"]);
+  const pending = await h.moderate(a, m, "backToPending", tid(30));
+  assert.deepEqual([pending.decision, pending.supporters], ["pending", 1]);
+  assert.equal((await h.entry(a, m, `${reg2}__${tid(30)}`)).status, "active");
 });
 test("riproposta di una canzone rimossa: torna in attesa con decisionPrevious, mai in playlist", async () => {
   const { a, m, reg } = await setup({}, [TEEN, TEEN2]);
@@ -215,8 +223,10 @@ test("riproposta di una canzone rifiutata: stessa regola", async () => {
   const { a, m, reg } = await setup();
   await h.propose(TEEN, a, m, reg, tid(30));
   await h.moderate(a, m, "reject", tid(30));
-  const mine = (await ctxMoment(TEEN, a, m)).playlistView.mine;
-  assert.equal(mine.length, 0, "la proposta rifiutata è ritirata d'ufficio");
+  const view = (await ctxMoment(TEEN, a, m)).playlistView;
+  assert.deepEqual(view.mine.map((e) => e.decision), ["rejected"], "resta visibile tra le non approvate");
+  assert.equal(view.usage[0].used, 0, "ma non occupa il tetto");
+  assert.equal((await h.entry(a, m, `user_${TEEN.uid}__${tid(30)}`)).status, "withdrawn");
   const again = await h.propose(TEEN, a, m, reg, tid(30));
   assert.equal(again.entry.decision, "pending");
   assert.equal((await h.song(a, m, tid(30))).decisionPrevious, "rejected");
@@ -355,7 +365,7 @@ test("segnalazioni: separate dalle entries, una per utente, annullabili, senza c
   const view = (await ctxMoment(TEEN, a, m)).playlistView;
   assert.equal(view.songs[0].reportedByMe, true);
   assert.equal(view.usage[0].used, 0, "segnalare non consuma il tetto");
-  const doc = await a.moment(m.id).collection("reports").doc(`${tid(1)}__${TEEN.uid}`).get();
+  const doc = await a.moment(m.id).collection("songReports").doc(`${tid(1)}__${TEEN.uid}`).get();
   assert.equal(doc.exists, true);
   const un = await h.participate(TEEN, a.id, { action: "unreportSong", momentId: m.id, registrationId: reg, trackId: tid(1), requestId: h.requestId() });
   assert.equal(un.reported, false);
@@ -366,13 +376,13 @@ test("iscrizione annullata e riattivata: proposte ritirate d'ufficio e ripristin
   const { a, m, reg } = await setup({ maxPerPerson: 3 });
   await h.propose(TEEN, a, m, reg, tid(1));
   await h.propose(TEEN, a, m, reg, tid(2));
-  const before = (await h.momentData(a, m)).playlist.desiredRevision;
+  const before = (await h.stateData(a, m)).desiredRevision;
   await a.ref.collection("registrations").doc(reg).update({ registrationStatus: "cancelled" });
   await h.lib.reconcileMomentRegistration(db, { stakeId: h.stakeId, activityId: a.id, registrationId: reg }, h.clock);
   const gone = await h.entry(a, m, `${reg}__${tid(1)}`);
   assert.deepEqual([gone.status, gone.withdrawnReason], ["withdrawn", "registration_inactive"]);
   assert.equal((await h.song(a, m, tid(1))).supporters, 0);
-  assert.ok((await h.momentData(a, m)).playlist.desiredRevision > before);
+  assert.ok((await h.stateData(a, m)).desiredRevision > before);
   await a.moment(m.id).update({ "playlist.maxPerPerson": 1 }); // cap lowered meanwhile
   await a.ref.collection("registrations").doc(reg).update({ registrationStatus: "confirmed" });
   await h.lib.reconcileMomentRegistration(db, { stakeId: h.stakeId, activityId: a.id, registrationId: reg }, h.clock);
@@ -419,7 +429,7 @@ test("account cancellato: proposte ritirate (account_deleted), sostenitori aggio
   assert.deepEqual([e.status, e.withdrawnReason, e.ownerUids], ["withdrawn", "account_deleted", []]);
   assert.equal((await h.song(a, m, tid(1))).supporters, 0);
   assert.equal((await h.song(a, m, tid(2))).reportCount, 0);
-  assert.equal((await a.moment(m.id).collection("reports").doc(`${tid(2)}__${gone.uid}`).get()).exists, false);
+  assert.equal((await a.moment(m.id).collection("songReports").doc(`${tid(2)}__${gone.uid}`).get()).exists, false);
   delete h.actors.gone;
 });
 test("Spotify giù: la ricerca risponde spotify-unavailable, la richiesta scritta passa lo stesso", async () => {
@@ -502,16 +512,16 @@ test("eliminazione dell'attività: sparisce tutto, comprese le nuove sottocollez
   await a.moment(m.id).collection("syncLocks").doc("playlist").set({ holder: "x", fence: 1, expiresAt: h.Timestamp.fromDate(h.NOW) });
   await a.ref.delete();
   assert.equal(await h.lib.cleanupDeletedMomentsActivity(db, { stakeId: h.stakeId, activityId: a.id }), true);
-  for (const name of ["entries", "songs", "managedUris", "syncLocks", "syncOps", "receipts", "reports"])
+  for (const name of ["entries", "songs", "managedUris", "syncLocks", "syncOps", "receipts", "songReports", "playlistState"])
     assert.equal((await a.moment(m.id).collection(name).limit(1).get()).empty, true, name);
 });
 test("salvataggio: tetto modificabile, titolo cambiato rimette in sync, tipo non cambia", async () => {
   const { a, m } = await setup();
-  const before = (await h.momentData(a, m)).playlist.desiredRevision;
+  const before = (await h.stateData(a, m)).desiredRevision;
   const saved = await h.admin(ADMIN, a.id, { action: "save", momentId: m.id, requestId: h.requestId(), expectedRevision: m.revision, fields: { type: "playlist", title: "Nuovo titolo", startsAt: "2030-01-04T15:00:00+01:00", maxPerPerson: null } });
   assert.equal(saved.moment.playlist.maxPerPerson, null);
   const data = await h.momentData(a, m);
-  assert.equal(data.playlist.desiredRevision, before + 1);
+  assert.equal((await h.stateData(a, m)).desiredRevision, before + 1);
   assert.equal(data.playlist.spotifyPlaylistId.startsWith("PL"), true, "lo stato Spotify resta");
   await h.runSync(a, m);
   assert.equal(fake.playlists.get(data.playlist.spotifyPlaylistId).name, "Nuovo titolo");

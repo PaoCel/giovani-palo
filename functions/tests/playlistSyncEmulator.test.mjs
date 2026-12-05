@@ -23,6 +23,7 @@ beforeEach(async () => {
 });
 after(() => h.close());
 async function setup(fields = { maxPerPerson: null }) {
+  h.makeHandlers();
   const a = await h.activity();
   const m = await h.playlistMoment(a, fields);
   const reg = await h.enroll(a, TEEN);
@@ -30,7 +31,8 @@ async function setup(fields = { maxPerPerson: null }) {
   return { a, m, reg, pid };
 }
 const managed = async (a, m) => (await a.moment(m.id).collection("managedUris").get()).docs.map((d) => d.id).sort();
-const pl = async (a, m) => (await h.momentData(a, m)).playlist;
+const pl = async (a, m) => ({ ...(await h.momentData(a, m)).playlist, ...(await h.stateData(a, m)) });
+const setState = (a, m, patch) => a.moment(m.id).collection("playlistState").doc("sync").set(patch, { merge: true });
 const withdraw = async (a, m, reg, trackId) =>
   h.participate(TEEN, a.id, { action: "withdrawSong", momentId: m.id, registrationId: reg, entryId: `${reg}__${trackId}`, requestId: h.requestId() });
 
@@ -96,7 +98,7 @@ test("lease scaduta a metà: un secondo worker finisce, il primo non conferma e 
   assert.deepEqual(fake.remote(pid), [tid(1), tid(1)]);
   const state = await pl(a, m);
   assert.equal(state.syncedRevision, before.desiredRevision, "confermato solo dal secondo");
-  await a.moment(m.id).update({ "playlist.desiredRevision": before.desiredRevision + 1 });
+  await setState(a, m, { desiredRevision: before.desiredRevision + 1 });
   assert.equal((await h.runSync(a, m)).state, "ok");
   assert.deepEqual(fake.remote(pid), [tid(1)], "DELETE e un solo POST");
 });
@@ -118,7 +120,7 @@ test("cambio account durante il lavoro: il vecchio worker non conferma la revisi
   assert.deepEqual([next.state, next.error], ["blocked", "account_changed"]);
   assert.ok(pid);
 });
-test("nuova generazione (epoch diverso, stesso account): managedUris ripartono, nessun doppione", async () => {
+test("stesso account, epoch diverso: stessa generazione, managedUris intatti, nessun doppione", async () => {
   const { a, m, reg, pid } = await setup();
   await h.propose(TEEN, a, m, reg, tid(1));
   await h.runSync(a, m);
@@ -127,9 +129,36 @@ test("nuova generazione (epoch diverso, stesso account): managedUris ripartono, 
   await h.propose(TEEN, a, m, reg, tid(2));
   assert.equal((await h.runSync(a, m)).state, "ok");
   const rows = (await a.moment(m.id).collection("managedUris").get()).docs.map((d) => d.data().generation);
-  assert.equal(new Set(rows).size, 1);
-  assert.notEqual(rows[0], generation);
+  assert.deepEqual([...new Set(rows)], [generation]);
   assert.deepEqual([...fake.remote(pid)].sort(), [tid(1), tid(2)].sort());
+});
+test("un'altra playlist è un'altra generazione: le righe vecchie le toglie il worker, sotto lease", async () => {
+  const { a, m, reg, pid } = await setup();
+  await h.propose(TEEN, a, m, reg, tid(1));
+  await h.runSync(a, m);
+  const second = fake.playlists.size + 1;
+  await a.moment(m.id).update({ "playlist.spotifyPlaylistId": `PL${100 + second}` });
+  fake.playlists.set(`PL${100 + second}`, { items: [], description: "x", name: "x" });
+  await setState(a, m, { desiredRevision: 77, syncState: "pending" });
+  assert.equal((await h.runSync(a, m)).state, "ok");
+  assert.deepEqual(fake.remote(`PL${100 + second}`), [tid(1)]);
+  const rows = (await a.moment(m.id).collection("managedUris").get()).docs.map((d) => d.data().generation);
+  assert.deepEqual(rows, [`acct-1:PL${100 + second}`]);
+  assert.deepEqual(fake.remote(pid), [tid(1)], "la vecchia playlist non si tocca");
+});
+test("sweep: i momenti in backoff non affamano quelli pronti, anche con limite basso", async () => {
+  const a = await h.activity();
+  const moments = [];
+  for (let i = 0; i < 3; i += 1) moments.push(await h.playlistMoment(a, { maxPerPerson: null }));
+  const reg = await h.enroll(a, TEEN);
+  const target = moments[2];
+  for (const m of moments) await h.propose(TEEN, a, m, reg, tid(1));
+  for (const m of moments.slice(0, 2)) await setState(a, m, { syncState: "retry", nextSyncAt: Timestamp.fromMillis(h.NOW.getTime() + 3600000) });
+  await setState(a, target, { syncState: "pending", nextSyncAt: Timestamp.fromMillis(h.NOW.getTime() - 1000) });
+  const out = await h.sync.runScheduledPlaylistSync({ db, spotify: fake, clock: h.clock, limit: 1 });
+  assert.equal(out.ran, 1);
+  assert.deepEqual(fake.remote((await h.momentData(a, target)).playlist.spotifyPlaylistId), [tid(1)]);
+  assert.equal((await pl(a, target)).syncState, "ok");
 });
 test("mappatura errori: 429, quota, invalid_grant, 404, forbidden, altro", async () => {
   const { a, m, reg, pid } = await setup();
@@ -142,23 +171,22 @@ test("mappatura errori: 429, quota, invalid_grant, 404, forbidden, altro", async
     ["forbidden", { status: 403 }, "blocked", "spotify_forbidden"],
   ];
   for (const [kind, opts, state, error] of cases) {
-    await a.moment(m.id).update({ "playlist.syncState": "pending", "playlist.syncError": null, "playlist.nextSyncAt": null });
+    await setState(a, m, { syncState: "pending", syncError: null, nextSyncAt: Timestamp.fromMillis(h.NOW.getTime()) });
     await integRef().update({ pausedUntil: null });
     fake.fail("addItems", new h.SpotifyError(kind, opts));
     const r = await h.runSync(a, m);
     assert.deepEqual([r.state, r.error], [state, error], kind);
     assert.equal((await pl(a, m)).syncError, error);
   }
-  const paused = (await integRef().get()).data().pausedUntil;
-  assert.equal(paused, undefined || paused, "ultimo caso senza pausa o con pausa, ma mai connessione persa");
+  assert.equal((await integRef().get()).data().status, "connected", "mai connessione persa");
   // 429 / quota pause the whole stake
-  await a.moment(m.id).update({ "playlist.syncState": "pending", "playlist.syncError": null });
+  await setState(a, m, { syncState: "pending", syncError: null });
   await integRef().update({ pausedUntil: null });
   fake.fail("addItems", new h.SpotifyError("quota"));
   await h.runSync(a, m);
   assert.ok((await integRef().get()).data().pausedUntil.toMillis() >= h.NOW.getTime() + 3600000);
   // while paused: no call at all
-  await a.moment(m.id).update({ "playlist.syncState": "pending" });
+  await setState(a, m, { syncState: "pending" });
   const calls = fake.calls.length;
   const r = await h.runSync(a, m);
   assert.equal(r.error, "rate_limited");
@@ -182,7 +210,7 @@ test("momento nascosto: la sync continua", async () => {
   const { a, m, reg, pid } = await setup();
   await h.admin(ADMIN, a.id, { action: "hide", momentId: m.id, requestId: h.requestId(), expectedRevision: m.revision });
   await h.propose(TEEN, a, m, reg, tid(1)).catch(() => {});
-  await a.moment(m.id).update({ "playlist.desiredRevision": 99, "playlist.syncState": "pending" });
+  await setState(a, m, { desiredRevision: 99, syncState: "pending" });
   await a.moment(m.id).collection("songs").doc(tid(3)).set({ trackId: tid(3), title: "x", artists: [], decision: "auto", supporters: 1, inPlaylist: true, revision: 1, reportCount: 0 });
   assert.equal((await h.runSync(a, m)).state, "ok");
   assert.deepEqual(fake.remote(pid), [tid(3)]);
@@ -190,7 +218,7 @@ test("momento nascosto: la sync continua", async () => {
 test("sweep programmato: sincronizza i momenti in attesa e rispetta nextSyncAt", async () => {
   const { a, m, reg, pid } = await setup();
   await h.propose(TEEN, a, m, reg, tid(1));
-  await a.moment(m.id).update({ "playlist.syncState": "retry", "playlist.nextSyncAt": Timestamp.fromMillis(h.NOW.getTime() + 60000) });
+  await setState(a, m, { syncState: "retry", nextSyncAt: Timestamp.fromMillis(h.NOW.getTime() + 60000) });
   await h.sync.runScheduledPlaylistSync({ db, spotify: fake, clock: h.clock });
   assert.deepEqual(fake.remote(pid), [], "non ancora l'ora");
   h.setTime("2030-01-01T12:02:00Z");
@@ -208,7 +236,8 @@ test("due worker insieme: una sola chiamata di scrittura, l'altro vede il lease 
 test("titolo cambiato: la playlist viene rinominata", async () => {
   const { a, m, pid } = await setup();
   await h.runSync(a, m);
-  await a.moment(m.id).update({ title: "Nuovo nome", "playlist.desiredRevision": 50, "playlist.syncState": "pending" });
+  await a.moment(m.id).update({ title: "Nuovo nome" });
+  await setState(a, m, { desiredRevision: 50, syncState: "pending" });
   await h.runSync(a, m);
   assert.equal(fake.playlists.get(pid).name, "Nuovo nome");
 });

@@ -35,8 +35,11 @@ export function createHarness(prefix) {
   let sequence = 0;
   h.requestId = () => randomUUID();
   h.makeHandlers = (extra = {}) => {
-    h.adminHandler = lib.createMomentsAdminHandler({ db, clock: h.clock, spotify: h.fake });
-    h.participantHandler = lib.createMomentsParticipantHandler({ db, clock: h.clock, spotify: h.fake, ...extra });
+    h.adminHandler = lib.createPlaylistAdminHandler({ db, clock: h.clock, spotify: h.fake });
+    h.participantHandler = lib.createPlaylistParticipantHandler({ db, clock: h.clock, spotify: h.fake, ...extra });
+    // The info/turni callables: no Spotify at all.
+    h.momentsAdminHandler = lib.createMomentsAdminHandler({ db, clock: h.clock });
+    h.momentsParticipantHandler = lib.createMomentsParticipantHandler({ db, clock: h.clock });
     h.connectHandler = createSpotifyConnectHandler({ db, clock: h.clock, spotify: h.fake, redirectUri: () => "https://gugditalia.it/admin/spotify" });
   };
   h.makeHandlers();
@@ -94,6 +97,9 @@ export function createHarness(prefix) {
     return published.moment;
   };
   h.momentData = async (a, m) => (await a.moment(m.id).get()).data();
+  h.stateData = async (a, m) => (await a.moment(m.id).collection("playlistState").doc("sync").get()).data() || {};
+  h.legacyAdmin = (actor, activityId, data, stake = h.stakeId) => h.momentsAdminHandler(request(actor, { stakeId: stake, activityId, ...data }));
+  h.legacyParticipate = (actor, activityId, data, stake = h.stakeId) => h.momentsParticipantHandler(request(actor, { stakeId: stake, activityId, ...data }));
   h.song = async (a, m, trackId) => (await a.moment(m.id).collection("songs").doc(trackId).get()).data();
   h.entry = async (a, m, id) => (await a.moment(m.id).collection("entries").doc(id).get()).data();
   h.propose = (who, a, m, registrationId, trackId, extra = {}) =>

@@ -35,14 +35,14 @@ before(async () => {
   await h.propose(TEEN, a, m, reg, h.tid(1));
   await h.participate(TEEN, a.id, { action: "reportSong", momentId: m.id, registrationId: reg, trackId: h.tid(1), requestId: h.requestId() });
   const mRef = a.moment(m.id);
-  for (const [col, id] of [["syncLocks", "playlist"], ["managedUris", h.tid(1)], ["syncOps", "op1"]]) await mRef.collection(col).doc(id).set({ x: 1 });
+  for (const [col, id] of [["syncLocks", "playlist"], ["managedUris", h.tid(1)], ["syncOps", "op1"], ["playlistState", "sync"]]) await mRef.collection(col).doc(id).set({ x: 1 });
   await db.doc(`stakes/${h.stakeId}/integrations/spotify/oauthStates/s1`).set({ uid: TEEN.uid });
 });
 after(async () => { for (const close of clients) await close().catch(() => {}); await h.close(); });
 
 const PATHS = () => [
   ["songs", `songs/${h.tid(1)}`], ["entries", "entries"], ["syncLocks", "syncLocks/playlist"], ["managedUris", `managedUris/${h.tid(1)}`],
-  ["syncOps", "syncOps/op1"], ["receipts", "receipts"], ["reports", "reports"],
+  ["syncOps", "syncOps/op1"], ["receipts", "receipts"], ["songReports", "songReports"], ["playlistState", "playlistState/sync"],
 ];
 for (const who of ["teen", "admin"]) {
   test(`${who}: letture e scritture chiuse su tutti i percorsi playlist e sulle integrazioni`, async () => {
@@ -61,7 +61,7 @@ for (const who of ["teen", "admin"]) {
       await assert.rejects(fs.getDoc(fs.doc(fdb, path)), /permission/iu, path);
       await assert.rejects(fs.setDoc(fs.doc(fdb, path), { status: "connected" }), /permission/iu, path);
     }
-    await assert.rejects(fs.getDocs(fs.collectionGroup(fdb, "reports")), /permission/iu);
+    await assert.rejects(fs.getDocs(fs.collectionGroup(fdb, "songReports")), /permission/iu);
     await assert.rejects(fs.getDocs(fs.collectionGroup(fdb, "songs")), /permission/iu);
   });
 }

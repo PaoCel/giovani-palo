@@ -219,3 +219,76 @@ test("10. la vista del ragazzo include le proprie proposte tolte da un dirigente
   const res = await h.propose(TEEN, a, m, reg, tid(2));
   assert.ok(res.playlist.mine.some((e) => e.trackId === tid(30) && e.decision === "rejected"));
 });
+
+test("13. momentsAdmin e momentsParticipant non toccano Spotify: le azioni playlist vanno su playlistAdmin/playlistParticipant", async () => {
+  const { a, m, reg } = await setup();
+  const calls = fake.calls.length;
+  await h.denied(h.legacyParticipate(TEEN, a.id, { action: "proposeSong", momentId: m.id, registrationId: reg, trackId: tid(1), requestId: rid() }), "failed-precondition", "use_playlist_admin");
+  await h.denied(h.legacyAdmin(ADMIN, a.id, { action: "manage", momentId: m.id }), "failed-precondition", "use_playlist_admin");
+  const draft = await h.admin(ADMIN, a.id, { action: "save", momentId: `m-${rid()}`, requestId: rid(), expectedRevision: null, fields: { type: "playlist", title: "P", startsAt: "2030-01-04T15:00:00+01:00" } });
+  await h.denied(h.legacyAdmin(ADMIN, a.id, { action: "publish", momentId: draft.moment.id, requestId: rid(), expectedRevision: draft.moment.revision }), "failed-precondition", "use_playlist_admin");
+  assert.equal(fake.calls.length, calls, "nessuna chiamata a Spotify");
+  // the context of momentsParticipant still returns the view, without covers and without Spotify
+  await h.propose(TEEN, a, m, reg, tid(1));
+  const c = fake.calls.length;
+  const view = (await h.legacyParticipate(TEEN, a.id, { action: "context" })).moments.find((x) => x.id === m.id).playlistView;
+  assert.equal(view.songs[0].cover, null);
+  assert.equal(fake.calls.length, c);
+  // the covers action of playlistParticipant
+  const covers = await h.participate(TEEN, a.id, { action: "covers", momentId: m.id });
+  assert.deepEqual(covers.playlist.songs[0].cover, fake.tracks.get(tid(1)).cover);
+});
+test("14. le azioni dei ragazzi non scrivono il documento del momento", async () => {
+  const { a, m, reg } = await setup({}, [TEEN, TEEN2]);
+  const stamp = async () => (await a.moment(m.id).get()).updateTime.toMillis();
+  const t0 = await stamp();
+  await h.propose(TEEN, a, m, reg, tid(1));
+  await h.propose(TEEN2, a, m, `user_${TEEN2.uid}`, tid(1));
+  await h.requestText(TEEN, a, m, reg, "x", "y");
+  await withdraw(TEEN, a, m, reg, `${reg}__${tid(1)}`);
+  await h.participate(TEEN2, a.id, { action: "reportSong", momentId: m.id, registrationId: `user_${TEEN2.uid}`, trackId: tid(1), requestId: rid() });
+  assert.equal(await stamp(), t0);
+  assert.ok((await a.moment(m.id).collection("playlistState").doc("sync").get()).exists);
+});
+test("a. durationMs nella vista del ragazzo e in quella di gestione", async () => {
+  const { a, m, reg } = await setup();
+  await h.propose(TEEN, a, m, reg, tid(1));
+  assert.equal((await mineOf(TEEN, a, m))[0].trackId, tid(1));
+  assert.equal((await ctxMoment(TEEN, a, m)).playlistView.songs[0].durationMs, 180000);
+  assert.equal((await h.admin(ADMIN, a.id, { action: "manage", momentId: m.id })).manage.songs[0].durationMs, 180000);
+});
+test("b. ricerca admin: solo admin del palo, nessuna iscrizione, pausa e limite rispettati", async () => {
+  const { a, m } = await setup();
+  await h.denied(h.admin(TEEN, a.id, { action: "searchSongs", momentId: m.id, q: "Canzone 1", page: 0 }), "permission-denied");
+  const found = await h.admin(ADMIN, a.id, { action: "searchSongs", momentId: m.id, q: "Canzone 1", page: 0 });
+  assert.ok(found.results.length > 0);
+  assert.deepEqual(Object.keys(found.results[0].cover), ["small", "large"]);
+  assert.equal(found.results[0].durationMs, 180000);
+  await integRef().update({ pausedUntil: h.Timestamp.fromMillis(h.NOW.getTime() + 600000) });
+  const calls = fake.count("searchTracks");
+  await h.denied(h.admin(ADMIN, a.id, { action: "searchSongs", momentId: m.id, q: "Canzone 1", page: 0 }), "unavailable", "spotify-unavailable");
+  assert.equal(fake.count("searchTracks"), calls);
+  await integRef().update({ pausedUntil: null });
+  h.makeHandlers();
+  for (let i = 0; i < 15; i += 1) await h.admin(ADMIN, a.id, { action: "searchSongs", momentId: m.id, q: `Canzone ${i + 1}`, page: 0 });
+  await h.denied(h.admin(ADMIN, a.id, { action: "searchSongs", momentId: m.id, q: "Canzone 1", page: 0 }), "resource-exhausted", "search-rate-limited");
+});
+test("11. cancellazione account: segnalazioni a pagine, contate solo se esistenti, collezione songReports", async () => {
+  const gone = await h.actor("gone11", { birthDate: "2011-01-01" });
+  const { a, m } = await setup({}, [TEEN]);
+  const mRef = a.moment(m.id);
+  await mRef.collection("songs").doc(tid(1)).set({ trackId: tid(1), title: "x", artists: [], decision: "auto", supporters: 0, inPlaylist: true, revision: 1, reportCount: 250 });
+  for (let start = 0; start < 250; start += 125) {
+    const batch = db.batch();
+    for (let i = start; i < start + 125; i += 1) batch.set(mRef.collection("songReports").doc(`${tid(1)}__${gone.uid}__${i}`), { uid: gone.uid, trackId: tid(1) });
+    await batch.commit();
+  }
+  await h.auth.deleteUser(gone.uid);
+  await db.doc(`users/${gone.uid}`).delete();
+  const out = await h.lib.cleanupMomentsForUser(db, h.auth, gone.uid);
+  assert.equal(out.changed, 250);
+  assert.equal((await mRef.collection("songReports").where("uid", "==", gone.uid).get()).size, 0);
+  assert.equal((await h.song(a, m, tid(1))).reportCount, 0);
+  assert.equal((await h.lib.cleanupMomentsForUser(db, h.auth, gone.uid)).changed, 0, "seconda esecuzione: nulla da contare");
+  delete h.actors.gone11;
+});
