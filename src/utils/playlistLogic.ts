@@ -1,0 +1,306 @@
+// Logica pura della playlist Spotify (docs/PLAYLIST_SPOTIFY.md): raggruppamento
+// delle proprie proposte, tetto, tema salvato sul dispositivo, legame tra un
+// "Annulla" e il contesto in cui è nato, ritenti con la stessa requestId.
+//
+// Questo file lo carica anche Node (tests/): niente DOM e niente alias "@/".
+
+import type {
+  PlaylistMyEntry,
+  PlaylistParticipantView,
+  PlaylistSong,
+  SongCover,
+} from "../types/moments.ts";
+
+// ---------------------------------------------------------------------------
+// Proprie proposte
+// ---------------------------------------------------------------------------
+
+export type ProposalGroupKey =
+  | "playlist"
+  | "pending"
+  | "requests"
+  | "rejected"
+  | "removed";
+
+export interface ProposalGroup {
+  key: ProposalGroupKey;
+  entries: PlaylistMyEntry[];
+}
+
+const GROUP_ORDER: ProposalGroupKey[] = [
+  "playlist",
+  "pending",
+  "requests",
+  "rejected",
+  "removed",
+];
+
+export function proposalGroupOf(entry: PlaylistMyEntry): ProposalGroupKey {
+  if (entry.kind === "request") return "requests";
+  if (entry.decision === "rejected") return "rejected";
+  if (entry.decision === "removed") return "removed";
+  if (entry.inPlaylist) return "playlist";
+  return "pending";
+}
+
+/** Le proposte di una persona, per stato, nell'ordine in cui si leggono. */
+export function groupMyEntries(
+  entries: readonly PlaylistMyEntry[],
+  registrationId: string,
+): ProposalGroup[] {
+  const groups = new Map<ProposalGroupKey, PlaylistMyEntry[]>();
+  for (const entry of entries) {
+    if (entry.registrationId !== registrationId) continue;
+    const key = proposalGroupOf(entry);
+    const list = groups.get(key);
+    if (list) list.push(entry);
+    else groups.set(key, [entry]);
+  }
+  return GROUP_ORDER.filter((key) => groups.has(key)).map((key) => ({
+    key,
+    entries: groups.get(key) ?? [],
+  }));
+}
+
+export function countMyEntries(
+  entries: readonly PlaylistMyEntry[],
+  registrationId: string,
+) {
+  return entries.filter((entry) => entry.registrationId === registrationId)
+    .length;
+}
+
+// ---------------------------------------------------------------------------
+// Tetto
+// ---------------------------------------------------------------------------
+
+export interface CapState {
+  used: number;
+  limit: number | null;
+  reached: boolean;
+  /** "2 di 5", o null senza tetto. */
+  label: string | null;
+}
+
+export function capState(
+  view: Pick<PlaylistParticipantView, "usage" | "maxPerPerson"> | null,
+  registrationId: string,
+): CapState {
+  const row = view?.usage.find((item) => item.registrationId === registrationId);
+  const limit = row ? row.limit : (view?.maxPerPerson ?? null);
+  const used = row?.used ?? 0;
+  return {
+    used,
+    limit,
+    reached: limit !== null && used >= limit,
+    label: limit === null ? null : `${used} di ${limit}`,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Copertine e link
+// ---------------------------------------------------------------------------
+
+/** Link al brano costruito dall'id: mai un indirizzo preso da fuori. */
+export function trackUrl(trackId: string) {
+  return `https://open.spotify.com/track/${encodeURIComponent(trackId)}`;
+}
+
+/** Il link alla playlist vale solo se è davvero su open.spotify.com. */
+export function safePlaylistUrl(url: string | null | undefined) {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" && parsed.hostname === "open.spotify.com"
+      ? parsed.toString()
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Solo indirizzi https: le copertine arrivano da Spotify ma non ci si fida. */
+export function safeCoverUrl(url: string | null | undefined) {
+  if (!url) return null;
+  try {
+    return new URL(url).protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Le copertine del mosaico: le prime quattro canzoni, una per ogni riquadro. */
+export function mosaicCovers(songs: readonly PlaylistSong[]): (SongCover | null)[] {
+  const covers = songs.slice(0, 4).map((song) => song.cover);
+  while (covers.length < 4) covers.push(null);
+  return covers;
+}
+
+// ---------------------------------------------------------------------------
+// Tema della vista playlist (per dispositivo)
+// ---------------------------------------------------------------------------
+
+export type PlaylistTheme = "dark" | "light";
+export const PLAYLIST_THEME_KEY = "gugd.playlist.theme";
+export const DEFAULT_PLAYLIST_THEME: PlaylistTheme = "dark";
+
+interface StorageLike {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+/** Scuro di default; un valore sconosciuto o un archivio rotto valgono "scuro". */
+export function readPlaylistTheme(storage: StorageLike | null | undefined): PlaylistTheme {
+  try {
+    const value = storage?.getItem(PLAYLIST_THEME_KEY);
+    return value === "light" ? "light" : DEFAULT_PLAYLIST_THEME;
+  } catch {
+    return DEFAULT_PLAYLIST_THEME;
+  }
+}
+
+export function writePlaylistTheme(
+  storage: StorageLike | null | undefined,
+  theme: PlaylistTheme,
+) {
+  try {
+    storage?.setItem(PLAYLIST_THEME_KEY, theme);
+    return true;
+  } catch {
+    // Archivio pieno o bloccato (navigazione privata): la scelta vale finché
+    // la pagina è aperta.
+    return false;
+  }
+}
+
+export function otherTheme(theme: PlaylistTheme): PlaylistTheme {
+  return theme === "dark" ? "light" : "dark";
+}
+
+// ---------------------------------------------------------------------------
+// Contesto di un "Annulla"
+// ---------------------------------------------------------------------------
+
+/** Contesto di pagina: account, palo, attività, momento. Cambia ⇒ si scarta. */
+export function pageContextKey(parts: {
+  uid: string;
+  stakeId: string;
+  activityId: string;
+  momentId: string;
+}) {
+  return [parts.uid, parts.stakeId, parts.activityId, parts.momentId].join("|");
+}
+
+/** Contesto di una ricerca o di una scrittura: quello di pagina più la persona. */
+export function personContextKey(pageKey: string, registrationId: string) {
+  return `${pageKey}|${registrationId}`;
+}
+
+export type UndoKind = "propose" | "withdraw";
+
+/**
+ * Il "Annulla" resta legato all'iscrizione che ha ricevuto la canzone (A), non
+ * a quella scelta adesso (B), e al contesto di pagina in cui è nato.
+ */
+export interface UndoReceipt {
+  pageKey: string;
+  registrationId: string;
+  kind: UndoKind;
+  /** requestId dell'azione da annullare. */
+  undoOf: string;
+}
+
+export function canApplyUndo(receipt: UndoReceipt, currentPageKey: string) {
+  return receipt.pageKey === currentPageKey;
+}
+
+export function undoAction(kind: UndoKind) {
+  return kind === "propose" ? "undoPropose" : "undoWithdraw";
+}
+
+// ---------------------------------------------------------------------------
+// Ritenti: stessa requestId finché l'esito è incerto
+// ---------------------------------------------------------------------------
+
+/** Errori dopo cui non si sa se il server ha eseguito. */
+export function isUncertainFailure(code: string) {
+  return /deadline-exceeded|unavailable|internal|unknown/.test(code);
+}
+
+export function createIntentStore(newId: () => string) {
+  const ids = new Map<string, string>();
+  return {
+    /** La stessa intenzione (stessa chiave) riusa l'id finché non si chiude. */
+    idFor(key: string) {
+      const existing = ids.get(key);
+      if (existing) return existing;
+      const id = newId();
+      ids.set(key, id);
+      return id;
+    },
+    settle(key: string) {
+      ids.delete(key);
+    },
+    clear() {
+      ids.clear();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Errori
+// ---------------------------------------------------------------------------
+
+export function errorReason(error: unknown): string {
+  const details = (error as { details?: { reason?: unknown } } | null)?.details;
+  return typeof details?.reason === "string" ? details.reason : "";
+}
+
+/** Un solo brano alla volta nel risultato di una proposta. */
+export type ProposalOutcome = "request" | "pending" | "added";
+
+export function proposalOutcome(entry: {
+  kind: "track" | "request";
+  decision: string | null;
+  inPlaylist: boolean;
+}): ProposalOutcome {
+  if (entry.kind === "request") return "request";
+  return entry.inPlaylist && entry.decision !== "pending" ? "added" : "pending";
+}
+
+/** Titoli di una canzone: "Titolo, Artista, Artista". */
+export function artistsLine(artists: readonly string[]) {
+  return artists.join(", ");
+}
+
+// ---------------------------------------------------------------------------
+// Link di un brano incollato dal dirigente
+// ---------------------------------------------------------------------------
+
+const TRACK_ID = /^[A-Za-z0-9]{22}$/;
+
+/** Id di un brano da un link di Spotify, da `spotify:track:<id>` o dall'id nudo. */
+export function parseSpotifyTrackId(input: string): string | null {
+  const text = input.trim();
+  if (!text) return null;
+  if (TRACK_ID.test(text)) return text;
+  const uri = /^spotify:track:([A-Za-z0-9]{22})$/.exec(text);
+  if (uri) return uri[1];
+  try {
+    const url = new URL(text);
+    if (url.protocol !== "https:" || url.hostname !== "open.spotify.com")
+      return null;
+    const match = /^\/(?:intl-[a-z]{2}(?:-[A-Za-z]{2})?\/)?track\/([A-Za-z0-9]{22})\/?$/.exec(
+      url.pathname,
+    );
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Ricerca sul sito di Spotify per titolo e cantante di una richiesta. */
+export function spotifySearchUrl(title: string, artist: string) {
+  const q = `${title} ${artist}`.trim().slice(0, 120);
+  return `https://open.spotify.com/search/${encodeURIComponent(q)}`;
+}
