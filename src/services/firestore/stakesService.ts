@@ -1,8 +1,22 @@
-import { collection, doc, getDoc, query, setDoc, where } from "firebase/firestore";
+import {
+  collection,
+  doc,
+  getDoc,
+  query,
+  setDoc,
+  where,
+  type DocumentData,
+  type QuerySnapshot,
+} from "firebase/firestore";
 
 import { db } from "@/services/firebase/app";
 import { ISCRIZIONE } from "@/copy/iscrizione";
-import { getDocCacheFirst, getDocsCacheFirst } from "@/services/firestore/cacheFirst";
+import {
+  getDocCacheFirst,
+  getDocsCacheFirst,
+  getDocsCacheThenServer,
+} from "@/services/firestore/cacheFirst";
+import { runPublicQuery } from "@/services/firestore/publicRest";
 import type {
   OrganizationRegistrationDefaults,
   OrganizationProfile,
@@ -11,7 +25,9 @@ import type {
   StandardFieldOverrides,
 } from "@/types";
 import { normalizeStandardFieldKeys } from "@/utils/formFields";
-import { cachedFetch } from "@/utils/sessionCache";
+import type { ReadAttempt } from "@/utils/guardedRead";
+import { publicRead, type PublicReadOutcome } from "@/utils/publicRead";
+import { cachedFetchConfirmed } from "@/utils/sessionCache";
 import { slugify } from "@/utils/slugify";
 import {
   DEFAULT_STAKE_ID,
@@ -355,57 +371,168 @@ async function getLegacyOrganizationProfile() {
   };
 }
 
+// Pali attivi. Il filtro è scritto una volta sola e vale per la query dell'SDK
+// e per quella REST.
+const ACTIVE_STAKE_FILTERS = [["isActive", true]] as const;
+const ACTIVE_STAKES_KEY = "stakes:active";
+const ACTIVE_STAKES_TTL_MS = 10 * 60 * 1000;
+
+interface RawStakeDocument {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+/** Unica mappatura dell'elenco dei pali, per i documenti dell'SDK e per quelli REST. */
+function toStakeSummaries(documents: readonly RawStakeDocument[]): StakeSummary[] {
+  return documents
+    .map((item) => mapStakeSummary(item.id, item.data))
+    .sort((left, right) => left.name.localeCompare(right.name, "it-IT"));
+}
+
+function activeStakesQuery() {
+  return query(
+    collection(db, "stakes"),
+    ...ACTIVE_STAKE_FILTERS.map(([field, value]) => where(field, "==", value)),
+  );
+}
+
+function getActiveStakes() {
+  return getDocsCacheFirst(activeStakesQuery());
+}
+
+function snapshotStakes(snapshot: QuerySnapshot<DocumentData>) {
+  return toStakeSummaries(snapshot.docs.map((item) => ({ id: item.id, data: item.data() })));
+}
+
+// Senza nessun palo attivo sul server: il profilo precedente al multi-palo,
+// oppure il palo di default dell'ambiente.
+async function buildStakesWithoutCollection(): Promise<StakeSummary[]> {
+  const legacy = await getLegacyOrganizationProfile();
+
+  if (legacy) {
+    return [
+      {
+        id: legacy.profile.id,
+        name: legacy.profile.stakeName,
+        slug: legacy.profile.stakeSlug,
+        isActive: true,
+        createdAt: nowIso(),
+        updatedAt: legacy.profile.updatedAt,
+      },
+    ];
+  }
+
+  const fallback = buildDefaultStakeDocument();
+
+  return [
+    {
+      id: DEFAULT_STAKE_ID,
+      name: fallback.name,
+      slug: fallback.slug,
+      isActive: true,
+      createdAt: fallback.createdAt,
+      updatedAt: fallback.updatedAt,
+    },
+  ];
+}
+
+/** Lettura di sempre, per le pagine che vogliono solo l'elenco. */
+async function listActiveStakesChecked() {
+  const snapshot = await getActiveStakes();
+  const fresh = !snapshot.metadata.fromCache;
+
+  if (!snapshot.empty) {
+    return { value: snapshotStakes(snapshot), confirmed: true, fresh };
+  }
+
+  // Vuoto dalla cache vuol dire «mai letto» oppure «il server non ha risposto»:
+  // l'elenco ricostruito qui sotto serve a chi lo chiede ora, non alla memoria.
+  return { value: await buildStakesWithoutCollection(), confirmed: fresh, fresh };
+}
+
+/**
+ * Strada principale delle pagine pubbliche: l'SDK. I pali rimasti in cache
+ * bastano per partire subito, ma solo il server sa se sono tutti: insieme
+ * parte la lettura dal server.
+ */
+async function readActiveStakesFromSdk(): Promise<ReadAttempt<StakeSummary[]>> {
+  const { snapshot, server } = await getDocsCacheThenServer(activeStakesQuery());
+
+  if (!server) {
+    return activeStakesFromSnapshot(snapshot);
+  }
+
+  return {
+    kind: "read",
+    value: snapshotStakes(snapshot),
+    fresh: false,
+    server: server.then(activeStakesFromSnapshot),
+  };
+}
+
+/** Che cosa dice uno snapshot dei pali attivi: «non letto» non è «vuoto». */
+async function activeStakesFromSnapshot(
+  snapshot: QuerySnapshot<DocumentData>,
+): Promise<ReadAttempt<StakeSummary[]>> {
+  if (!snapshot.empty) {
+    return { kind: "read", value: snapshotStakes(snapshot), fresh: !snapshot.metadata.fromCache };
+  }
+
+  if (snapshot.metadata.fromCache) {
+    return { kind: "unread" };
+  }
+
+  return { kind: "read", value: await buildStakesWithoutCollection(), fresh: true };
+}
+
+/** Strada di riserva: stessa query via REST, da visitatore. */
+async function readActiveStakesFromRest(signal: AbortSignal): Promise<ReadAttempt<StakeSummary[]>> {
+  const documents = await runPublicQuery("", "stakes", ACTIVE_STAKE_FILTERS, signal);
+
+  // Nessun palo attivo: è l'ambiente precedente al multi-palo, che si
+  // ricostruisce solo dalla strada principale. La riserva non decide.
+  if (documents.length === 0) {
+    return { kind: "unread" };
+  }
+
+  return { kind: "read", value: toStakeSummaries(documents), fresh: true };
+}
+
 export const stakesService = {
   defaultStakeId: DEFAULT_STAKE_ID,
 
   async listActiveStakes() {
     // Lista quasi statica letta da ogni pagina pubblica: cache di sessione
     // per non ripagare la stessa query a ogni navigazione SPA (le getDocs
-    // vanno sempre server-first quando si è online).
-    return cachedFetch("stakes:active", 10 * 60 * 1000, () =>
-      this.listActiveStakesUncached(),
-    );
+    // vanno sempre server-first quando si è online). Un elenco ricostruito
+    // perché il server non ha risposto non ci resta.
+    return cachedFetchConfirmed(ACTIVE_STAKES_KEY, ACTIVE_STAKES_TTL_MS, listActiveStakesChecked);
   },
 
   async listActiveStakesUncached() {
-    const snapshot = await getDocsCacheFirst(
-      query(collection(db, "stakes"), where("isActive", "==", true)),
-    );
-
-    if (!snapshot.empty) {
-      return snapshot.docs
-        .map((item) => mapStakeSummary(item.id, item.data()))
-        .sort((left, right) => left.name.localeCompare(right.name, "it-IT"));
-    }
-
-    const legacy = await getLegacyOrganizationProfile();
-
-    if (legacy) {
-      return [
-        {
-          id: legacy.profile.id,
-          name: legacy.profile.stakeName,
-          slug: legacy.profile.stakeSlug,
-          isActive: true,
-          createdAt: nowIso(),
-          updatedAt: legacy.profile.updatedAt,
-        },
-      ];
-    }
-
-    const fallback = buildDefaultStakeDocument();
-
-    return [
-      {
-        id: DEFAULT_STAKE_ID,
-        name: fallback.name,
-        slug: fallback.slug,
-        isActive: true,
-        createdAt: fallback.createdAt,
-        updatedAt: fallback.updatedAt,
-      },
-    ];
+    return (await listActiveStakesChecked()).value;
   },
+
+  /**
+   * Pali attivi per le pagine pubbliche. Se l'SDK non risponde in circa due
+   * secondi legge via REST, e dice «non letto» invece di inventare un elenco
+   * quando nessuna delle due strade ha risposto. Stessa memoria di sessione di
+   * listActiveStakes.
+   */
+  readActiveStakes(): Promise<PublicReadOutcome<StakeSummary[]>> {
+    return publicRead<StakeSummary[]>({
+      key: ACTIVE_STAKES_KEY,
+      ttlMs: ACTIVE_STAKES_TTL_MS,
+      isEmpty: (stakes) => stakes.length === 0,
+      primary: readActiveStakesFromSdk,
+      fallback: readActiveStakesFromRest,
+      onError: (source, error) => {
+        console.warn(`Pali attivi: lettura non riuscita (${source}).`, error);
+      },
+    });
+  },
+
+  activeStakesKey: ACTIVE_STAKES_KEY,
 
   async getDefaultStake() {
     const stakes = await this.listActiveStakes();

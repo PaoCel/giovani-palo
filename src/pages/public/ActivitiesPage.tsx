@@ -7,6 +7,7 @@ import { ANNUNCIATA } from "@/copy/annunciata";
 import { CATALOGO } from "@/copy/catalogo";
 import { HOME } from "@/copy/home";
 import { usePublishedActivities } from "@/hooks/usePublishedActivities";
+import { useSkeletonCount } from "@/hooks/useSkeletonCount";
 import { fillCopy } from "@/copy/parole";
 import type { Event } from "@/types";
 import { getActivityPath } from "@/utils/activityLinks";
@@ -26,6 +27,10 @@ function coverUrl(event: Event) {
   return event.coverImageUrl?.trim() || event.heroImageUrl?.trim() || "";
 }
 
+// Righe di attesa: stessa forma di una riga vera, finché l'elenco non arriva.
+// Alla prima visita due; poi quante ne aveva l'elenco l'ultima volta.
+const SKELETON_ROWS = { fallback: 2, max: 6 } as const;
+
 function statusClass(phase: ReturnType<typeof getPublicEventState>["phase"]) {
   if (phase === "open") {
     return "open";
@@ -42,8 +47,8 @@ function statusClass(phase: ReturnType<typeof getPublicEventState>["phase"]) {
 export function ActivitiesPage() {
   const filterIds = useId();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { stakes, stakeId, stakeName, selectStake } = usePublicStake();
-  const { events, error, loading } = usePublishedActivities(stakeId);
+  const { stakes, stakeId, stakeName, selectStake, stakesUnread, stakesPartial } = usePublicStake();
+  const { events, loading, unread, partial, provisional, retry } = usePublishedActivities(stakeId);
   const time = searchParams.get("time") === "past" ? "past" : "upcoming";
   const month = searchParams.get("month") ?? "";
   const type = searchParams.get("type") ?? "";
@@ -62,6 +67,19 @@ export function ActivitiesPage() {
       return time === "past" ? -delta : delta;
     });
 
+  // Niente da mostrare e l'elenco viene dalla cache del dispositivo: il server
+  // sta ancora rispondendo, quindi si aspetta ancora (scheletro), non «0 attività».
+  const waiting = loading || (provisional && rows.length === 0);
+  // Niente da mostrare e almeno un palo non letto: non si può dire «nessuna attività».
+  const notRead = !waiting && (unread || (partial && rows.length === 0));
+  // Il conto si tiene per la vista senza filtri di mese e tipo, quella di chi
+  // arriva, e solo per un elenco che il server ha confermato.
+  const skeletonRows = useSkeletonCount(
+    month || typeFilter ? null : `activities:${stakeId || "all"}:${time}`,
+    waiting || unread || partial || provisional ? null : rows.length,
+    SKELETON_ROWS,
+  );
+
   function setParam(key: "time" | "month" | "type", value: string) {
     const next = new URLSearchParams(searchParams);
 
@@ -74,7 +92,9 @@ export function ActivitiesPage() {
     setSearchParams(next, { replace: true });
   }
 
-  const scope = stakeId ? stakeName || CATALOGO.caricamento : HOME.tuttaItalia;
+  // Nome del palo scelto finché l'elenco dei pali non c'è.
+  const pendingStakeName = stakesUnread || stakesPartial ? HOME.paloTuo : CATALOGO.caricamento;
+  const scope = stakeId ? stakeName || pendingStakeName : HOME.tuttaItalia;
 
   return (
     <main>
@@ -116,7 +136,7 @@ export function ActivitiesPage() {
             >
               <option value="">{HOME.tuttaItalia}</option>
               {stakeId && !stakes.some((stake) => stake.id === stakeId) ? (
-                <option value={stakeId}>{CATALOGO.caricamento}</option>
+                <option value={stakeId}>{pendingStakeName}</option>
               ) : null}
               {stakes.map((stake) => (
                 <option key={stake.id} value={stake.id}>
@@ -160,24 +180,54 @@ export function ActivitiesPage() {
             </select>
           </div>
           <p aria-live="polite" className="count">
-            {loading
+            {waiting
               ? CATALOGO.caricamento
-              : rows.length === 1
-                ? CATALOGO.conteggioUna
-                : fillCopy(CATALOGO.conteggio, { numero: String(rows.length) })}
+              : notRead
+                ? "\u00a0"
+                : rows.length === 1
+                  ? CATALOGO.conteggioUna
+                  : fillCopy(CATALOGO.conteggio, { numero: String(rows.length) })}
           </p>
         </div>
       </section>
 
       <section className="wrap list-wrap">
-        {error ? (
-          <p className="pub-alert" role="alert">
-            {error}
-          </p>
+        {partial && !notRead && !waiting ? (
+          <div className="list-notice" role="alert">
+            <p>{CATALOGO.nonLettoTesto}</p>
+            <button className="btn btn-ghost btn-small" type="button" onClick={retry}>
+              {CATALOGO.riprova}
+            </button>
+          </div>
         ) : null}
-        <ol className="list">
-          {loading
-            ? null
+        <ol aria-busy={waiting} className="list">
+          {waiting
+            ? Array.from({ length: skeletonRows }, (_, index) => (
+                <li aria-hidden="true" className="skel" key={`skel-${index}`}>
+                  <div className="row">
+                    <span className="date">
+                      <b>00</b>
+                      <small>gen</small>
+                    </span>
+                    <span className="thumb" />
+                    <div>
+                      <span className="palo-label">
+                        <i className="skel-bar w-third" />
+                      </span>
+                      <h2>
+                        <i className="skel-bar w-wide" />
+                      </h2>
+                      <p className="meta">
+                        <i className="skel-bar w-full" />
+                        <i className="skel-bar w-half only-narrow" />
+                      </p>
+                      <div className="tags">
+                        <span className="status">&nbsp;</span>
+                      </div>
+                    </div>
+                  </div>
+                </li>
+              ))
             : rows.map((event) => {
                 const state = getPublicEventState(event);
                 const past = hasEventEnded(event) || state.phase === "ended" || state.phase === "cancelled";
@@ -215,7 +265,16 @@ export function ActivitiesPage() {
                 );
               })}
         </ol>
-        <div className="empty" hidden={loading || Boolean(error) || rows.length > 0}>
+        {notRead ? (
+          <div className="empty" role="alert">
+            <strong>{CATALOGO.nonLettoTitolo}</strong>
+            <p>{CATALOGO.nonLettoTesto}</p>
+            <button className="btn btn-ghost btn-small" type="button" onClick={retry}>
+              {CATALOGO.riprova}
+            </button>
+          </div>
+        ) : null}
+        <div className="empty" hidden={waiting || notRead || rows.length > 0}>
           <strong>{CATALOGO.vuotoFiltri}</strong>
           <p>{CATALOGO.vuotoPaloTesto}</p>
           <button

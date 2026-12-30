@@ -356,7 +356,7 @@ html:has(.pub26) {
 }
 .pub26 .card.none .media p { color: var(--grey-600); }
 .pub26 .card.none .media strong { font-size: 1.4rem; font-weight: 500; line-height: 1.2; }
-.pub26 .card.none .media button {
+.pub26 .card.none .media button:not(.btn) {
   color: var(--theme-primary);
   font: 500 1rem var(--font);
   background: none;
@@ -365,7 +365,62 @@ html:has(.pub26) {
   cursor: pointer;
   text-align: left;
 }
-.pub26 .rail-status { color: var(--grey-600); padding-inline: var(--pad); }
+/* «Riprova» è l'azione della card quando l'elenco non è arrivato: un pulsante
+   vero, lo stesso del catalogo, non una riga di testo da centrare col dito. */
+.pub26 .card.none .media .btn { align-self: flex-start; }
+
+/* Scheletro di home e catalogo: card e righe di attesa fatte con gli stessi
+   elementi di quelle vere, così all'arrivo dell'elenco niente si sposta.
+   Compare dopo un attimo: con i dati già in cache non si vede nemmeno. */
+.pub26 .skel { opacity: 0; pointer-events: none; animation: pub26-skel-in .2s ease .12s forwards; }
+.pub26 .skel .card .media,
+.pub26 .skel .row .thumb { background: var(--theme-primary-tint); }
+.pub26 .skel .card .date-tag,
+.pub26 .skel .row .date { background: rgba(var(--theme-primary-rgb), .2); }
+/* Giorno e mese di prova: danno al segnaposto la larghezza di una data vera. */
+.pub26 .skel .date-tag > *,
+.pub26 .skel .date > * { visibility: hidden; }
+.pub26 .skel .row .status { width: 118px; background: var(--grey-200); }
+.pub26 .skel-bar {
+  display: inline-block;
+  vertical-align: middle;
+  width: min(60%, 12rem);
+  height: .72em;
+  border-radius: var(--radius-pill);
+  background: var(--grey-200);
+}
+.pub26 .skel-bar.w-third { width: min(34%, 7rem); }
+.pub26 .skel-bar.w-half { width: min(52%, 10rem); }
+.pub26 .skel-bar.w-wide { width: min(78%, 15rem); }
+.pub26 .skel-bar.w-full { width: min(100%, 23rem); }
+
+/* Dal tablet in su data e luogo stanno su una riga sola. */
+@media (min-width: 860px) {
+  .pub26 .skel-bar.only-narrow { display: none; }
+}
+
+@keyframes pub26-skel-in { to { opacity: 1; } }
+@keyframes pub26-skel-pulse {
+  from { opacity: 1; }
+  to { opacity: .5; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pub26 .skel .media,
+  .pub26 .skel .thumb,
+  .pub26 .skel .date,
+  .pub26 .skel .status,
+  .pub26 .skel-bar { animation: pub26-skel-pulse 1.4s ease-in-out infinite alternate; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pub26 .skel { animation-duration: 1ms; }
+}
+
+/* Elenco arrivato solo in parte: avviso sopra, con «Riprova». */
+.pub26 .list-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 16px; }
+.pub26 .list-notice p { color: var(--danger-ink); }
+.pub26 .list-wrap .list-notice { margin-block: 16px 0; }
 .pub26 .rail-btns { display: none; gap: 8px; }
 .pub26 .rail-btns button {
   width: 44px;
@@ -506,6 +561,8 @@ html:has(.pub26) {
 
 .pub26 .empty { padding: 48px 0; display: grid; gap: 8px; justify-items: start; }
 .pub26 .empty[hidden] { display: none; }
+/* Sul telefono «Riprova» deve stare sopra la barra fissa di accesso senza scorrere. */
+.pub26 .empty[role="alert"] { padding-top: 0; }
 .pub26 .empty strong { font-size: 1.3rem; font-weight: 500; }
 .pub26 .empty p { color: var(--grey-600); }
 .pub26 .legend { margin-top: 24px; color: var(--grey-600); font-size: .88rem; }

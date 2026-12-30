@@ -7,6 +7,7 @@ import { ANNUNCIATA } from "@/copy/annunciata";
 import { CATALOGO } from "@/copy/catalogo";
 import { HOME } from "@/copy/home";
 import { usePublishedActivities } from "@/hooks/usePublishedActivities";
+import { useSkeletonCount } from "@/hooks/useSkeletonCount";
 import { useAuth } from "@/hooks/useAuth";
 import { fillCopy } from "@/copy/parole";
 import { getActivitiesPath, getActivityPath } from "@/utils/activityLinks";
@@ -16,6 +17,9 @@ import type { Event } from "@/types";
 
 const SYMBOL = "/theme-2027/simbolo-gioisci-in-cristo.png";
 const SOON = ["c1", "c2", "c3", "c1"] as const;
+// Card di attesa: stessa forma di una card vera, finché l'elenco non arriva.
+// Alla prima visita due; poi quante ne aveva l'elenco l'ultima volta.
+const SKELETON_CARDS = { fallback: 2, max: 4 } as const;
 
 const THEME_LINKS = [
   {
@@ -41,21 +45,34 @@ function coverUrl(event: Event) {
 
 export function HomePage() {
   const { session } = useAuth();
-  const { stakeId, stakeName, selectStake, stakes } = usePublicStake();
-  const { events, error, loading } = usePublishedActivities(stakeId);
+  const { stakeId, stakeName, selectStake, stakes, stakesUnread, stakesPartial } = usePublicStake();
+  const { events, loading, unread, partial, provisional, retry } = usePublishedActivities(stakeId);
   const railRef = useRef<HTMLUListElement | null>(null);
   const upcoming = events
     .filter((event) => !hasEventEnded(event))
     .sort((left, right) => new Date(left.startDate).getTime() - new Date(right.startDate).getTime());
-  const scope = stakeId ? stakeName || CATALOGO.caricamento : HOME.inTuttaItalia;
+  const scope = stakeId
+    ? stakeName || (stakesUnread || stakesPartial ? HOME.paloTuo : CATALOGO.caricamento)
+    : HOME.inTuttaItalia;
   const activitiesPath = getActivitiesPath(stakeId || undefined);
+  // Niente in programma e l'elenco viene dalla cache del dispositivo: il server
+  // sta ancora rispondendo, quindi si aspetta ancora (scheletro), non «nessuna attività».
+  const waiting = loading || (provisional && upcoming.length === 0);
+  // Niente da mostrare e almeno un palo non letto: non si può dire «nessuna attività».
+  const notRead = !waiting && (unread || (partial && upcoming.length === 0));
+  // Il conto si tiene solo per un elenco che il server ha confermato.
+  const skeletonCards = useSkeletonCount(
+    `home:${stakeId || "all"}`,
+    waiting || unread || partial || provisional ? null : upcoming.length,
+    SKELETON_CARDS,
+  );
 
   useEffect(() => {
     // Inserire la prima attività non deve far scorrere la riga e nasconderla.
-    if (!loading) {
+    if (!waiting) {
       railRef.current?.scrollTo({ left: 0 });
     }
-  }, [loading, upcoming.length]);
+  }, [waiting, upcoming.length]);
 
   if (session?.isAuthenticated && !session.isAnonymous) {
     return (
@@ -116,21 +133,42 @@ export function HomePage() {
           </div>
         </div>
 
-        {error ? (
-          <p className="pub-alert" role="alert">
-            {error}
-          </p>
+        {partial && !notRead && !waiting ? (
+          <div className="wrap list-notice" role="alert">
+            <p>{CATALOGO.nonLettoTesto}</p>
+            <button className="btn btn-ghost btn-small" type="button" onClick={retry}>
+              {CATALOGO.riprova}
+            </button>
+          </div>
         ) : null}
 
-        {loading ? (
-          <p className="rail-status" role="status">
-            {CATALOGO.caricamento}
-          </p>
-        ) : null}
+        <p className="sr-only" role="status">
+          {waiting ? CATALOGO.caricamento : ""}
+        </p>
 
-        <ul className="rail" ref={railRef}>
-          {loading
-            ? null
+        <ul aria-busy={waiting} className="rail" ref={railRef}>
+          {waiting
+            ? Array.from({ length: skeletonCards }, (_, index) => (
+                <li aria-hidden="true" className="skel" key={`skel-${index}`}>
+                  <div className="card feature">
+                    <div className="media">
+                      <span className="date-tag">
+                        <b>00</b>
+                        <small>gen</small>
+                      </span>
+                    </div>
+                    <span className="palo-label">
+                      <i className="skel-bar w-third" />
+                    </span>
+                    <h3>
+                      <i className="skel-bar w-wide" />
+                    </h3>
+                    <p className="when">
+                      <i className="skel-bar w-half" />
+                    </p>
+                  </div>
+                </li>
+              ))
             : upcoming.map((event) => {
                 const when = formatHomeWhen(event, { missingPlace: ANNUNCIATA.luogoDaDefinire });
                 // In home lo stato si dice solo quando cambia cosa aspettarsi dalla card.
@@ -160,7 +198,20 @@ export function HomePage() {
                   </li>
                 );
               })}
-          {!loading && upcoming.length === 0 ? (
+          {notRead ? (
+            <li className="reveal">
+              <div className="card none">
+                <div className="media" role="alert">
+                  <strong>{CATALOGO.nonLettoTitolo}</strong>
+                  <p>{CATALOGO.nonLettoTesto}</p>
+                  <button className="btn btn-ghost btn-small" type="button" onClick={retry}>
+                    {CATALOGO.riprova}
+                  </button>
+                </div>
+              </div>
+            </li>
+          ) : null}
+          {!waiting && !notRead && upcoming.length === 0 ? (
             <li className="reveal">
               <div className="card none">
                 <div className="media">

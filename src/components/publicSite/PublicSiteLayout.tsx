@@ -22,7 +22,7 @@ function accountPath(session: NonNullable<ReturnType<typeof useAuth>["session"]>
 function PublicSiteFrame() {
   const { session } = useAuth();
   const location = useLocation();
-  const { stakes, stakeId, selectStake } = usePublicStake();
+  const { stakes, stakeId, selectStake, stakesUnread, stakesPartial } = usePublicStake();
   const signedIn = Boolean(session?.isAuthenticated && !session.isAnonymous);
   const isLogin = location.pathname === "/login";
   const isActivities = location.pathname === "/activities";
@@ -75,7 +75,9 @@ function PublicSiteFrame() {
             >
               <option value="">{HOME.tuttaItalia}</option>
               {stakeId && !stakes.some((stake) => stake.id === stakeId) ? (
-                <option value={stakeId}>{CATALOGO.caricamento}</option>
+                <option value={stakeId}>
+                  {stakesUnread || stakesPartial ? HOME.paloTuo : CATALOGO.caricamento}
+                </option>
               ) : null}
               {stakes.map((stake) => (
                 <option key={stake.id} value={stake.id}>

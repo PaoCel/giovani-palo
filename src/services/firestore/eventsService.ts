@@ -11,10 +11,17 @@ import {
   updateDoc,
   where,
   writeBatch,
+  type DocumentData,
+  type QuerySnapshot,
 } from "firebase/firestore";
 
 import { db } from "@/services/firebase/app";
-import { getDocCacheFirst, getDocsCacheFirst } from "@/services/firestore/cacheFirst";
+import {
+  getDocCacheFirst,
+  getDocsCacheFirst,
+  getDocsCacheThenServer,
+} from "@/services/firestore/cacheFirst";
+import { runPublicQuery } from "@/services/firestore/publicRest";
 import {
   eventFormsService,
   getDefaultEventFormConfig,
@@ -24,7 +31,10 @@ import type { ActivityType, Event, EventFormConfig, EventStatus, EventWriteInput
 import { LEGAL_DOC_VERSIONS } from "@/constants/legalDocs";
 import { normalizeStandardFieldKeys, removeRoomStandardFieldKeys, type StandardFieldDefinition } from "@/utils/formFields";
 import { eventSpansMultipleCalendarDays, sanitizeEventAudience } from "@/utils/events";
-import { cachedFetch, invalidateCache } from "@/utils/sessionCache";
+import type { ReadAttempt } from "@/utils/guardedRead";
+import type { ListReadResult } from "@/utils/listReader";
+import { publicRead, type PublicReadOutcome } from "@/utils/publicRead";
+import { cachedFetchConfirmed, invalidateCache } from "@/utils/sessionCache";
 import { assertEventRevision, getAnnouncementIssues, getPublicationIssues, nextEventRevision } from "@/utils/eventCreation";
 import { ANNUNCIATA } from "@/copy/annunciata";
 import { slugify } from "@/utils/slugify";
@@ -282,6 +292,233 @@ async function getLegacyEventById(eventId: string) {
   return mapEvent(snapshot.id, snapshot.data(), LEGACY_DATA_STAKE_ID);
 }
 
+// Elenco pubblico di un palo. Il filtro è scritto una volta sola e vale per la
+// query dell'SDK e per quella REST: è quello che le rules chiedono a chi non è
+// dello staff (firestore.rules, isPublicActivityListDoc).
+const PUBLIC_ACTIVITY_FILTERS = [
+  ["isPublic", true],
+  ["isVisible", true],
+] as const;
+const PUBLIC_EVENTS_TTL_MS = 60 * 1000;
+
+function publicEventsKey(stakeId: string) {
+  return `events:public:${stakeId}`;
+}
+
+interface RawEventDocument {
+  id: string;
+  data: Record<string, unknown>;
+}
+
+/**
+ * Unica mappatura dell'elenco pubblico: stessa conversione, stessa esclusione
+ * delle bozze e stesso ordine per i documenti dell'SDK e per quelli REST.
+ */
+function toPublicEvents(documents: readonly RawEventDocument[], stakeId: string): Event[] {
+  return documents
+    .map((document) => mapEvent(document.id, document.data, stakeId))
+    .filter((event) => event.isVisible)
+    .filter((event) => event.isPublic)
+    .filter((event) => event.status !== "draft")
+    .sort((left, right) => left.startDate.localeCompare(right.startDate));
+}
+
+function snapshotDocuments(snapshot: QuerySnapshot<DocumentData>): RawEventDocument[] {
+  return snapshot.docs.map((document) => ({ id: document.id, data: document.data() }));
+}
+
+function publicActivitiesQuery(stakeId: string) {
+  return query(
+    getActivityCollection(stakeId),
+    ...PUBLIC_ACTIVITY_FILTERS.map(([field, value]) => where(field, "==", value)),
+  );
+}
+
+function getPublicActivities(stakeId: string) {
+  return getDocsCacheFirst(publicActivitiesQuery(stakeId));
+}
+
+// Dati precedenti al multi-palo. Le rules li lasciano elencare solo allo staff
+// del palo storico: per tutti gli altri questa query viene rifiutata.
+function getLegacyPublicEvents() {
+  return getDocsCacheFirst(query(collection(db, "events"), where("isPublic", "==", true)));
+}
+
+// Un elenco vuoto è una risposta solo se arriva dal server. Vuoto dalla cache
+// vuol dire «mai letto» oppure «il server non ha risposto» (dopo 10 secondi
+// l'SDK ripiega sulla cache senza errore): non si conserva e non si mostra
+// come «nessuna attività».
+function isUnreadSnapshot(snapshot: QuerySnapshot<DocumentData>) {
+  return snapshot.empty && snapshot.metadata.fromCache;
+}
+
+function isPermissionDenied(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "permission-denied"
+  );
+}
+
+/** Lettura di sempre, per le pagine che vogliono solo l'elenco. */
+async function listPublicEventsChecked(stakeId: string) {
+  const snapshot = await getPublicActivities(stakeId);
+
+  if (snapshot.empty && stakeId === LEGACY_DATA_STAKE_ID) {
+    const legacySnapshot = await getLegacyPublicEvents();
+
+    return {
+      value: toPublicEvents(snapshotDocuments(legacySnapshot), LEGACY_DATA_STAKE_ID),
+      confirmed: !isUnreadSnapshot(snapshot) && !isUnreadSnapshot(legacySnapshot),
+      fresh: !snapshot.metadata.fromCache && !legacySnapshot.metadata.fromCache,
+    };
+  }
+
+  return {
+    value: toPublicEvents(snapshotDocuments(snapshot), stakeId),
+    confirmed: !isUnreadSnapshot(snapshot),
+    fresh: !snapshot.metadata.fromCache,
+  };
+}
+
+/**
+ * Strada principale di home e catalogo: l'SDK. I documenti rimasti in cache si
+ * mostrano subito, ma possono essere solo una parte di quelli pubblicati (una
+ * sola attività aperta dal suo link, quelle di una visita di settimane fa):
+ * insieme parte la lettura dal server, ed è quella a dire che cosa c'è.
+ */
+async function readPublicEventsFromSdk(stakeId: string): Promise<ReadAttempt<Event[]>> {
+  const { snapshot, server } = await getDocsCacheThenServer(publicActivitiesQuery(stakeId));
+
+  if (!server) {
+    return publicEventsFromSnapshot(stakeId, snapshot);
+  }
+
+  return {
+    kind: "read",
+    value: toPublicEvents(snapshotDocuments(snapshot), stakeId),
+    fresh: false,
+    server: server.then((fresh) => publicEventsFromSnapshot(stakeId, fresh)),
+  };
+}
+
+/** Che cosa dice uno snapshot dell'elenco pubblico: «non letto» non è «vuoto». */
+async function publicEventsFromSnapshot(
+  stakeId: string,
+  snapshot: QuerySnapshot<DocumentData>,
+): Promise<ReadAttempt<Event[]>> {
+  if (isUnreadSnapshot(snapshot)) {
+    return { kind: "unread" };
+  }
+
+  if (!snapshot.empty || stakeId !== LEGACY_DATA_STAKE_ID) {
+    return {
+      kind: "read",
+      value: toPublicEvents(snapshotDocuments(snapshot), stakeId),
+      fresh: !snapshot.metadata.fromCache,
+    };
+  }
+
+  // Il server dice che il palo storico non ha attività pubbliche: restano i
+  // dati precedenti al multi-palo.
+  try {
+    const legacySnapshot = await getLegacyPublicEvents();
+
+    if (isUnreadSnapshot(legacySnapshot)) {
+      return { kind: "unread" };
+    }
+
+    return {
+      kind: "read",
+      value: toPublicEvents(snapshotDocuments(legacySnapshot), LEGACY_DATA_STAKE_ID),
+      fresh: !legacySnapshot.metadata.fromCache,
+    };
+  } catch (error) {
+    // Chi non può elencarli non ne ha: il vuoto del server resta la risposta.
+    if (isPermissionDenied(error)) {
+      return { kind: "read", value: [], fresh: true };
+    }
+
+    throw error;
+  }
+}
+
+/** Strada di riserva: stessa query via REST, da visitatore. */
+async function readPublicEventsFromRest(
+  stakeId: string,
+  signal: AbortSignal,
+): Promise<ReadAttempt<Event[]>> {
+  const documents = await runPublicQuery(
+    `/stakes/${encodeURIComponent(stakeId)}`,
+    "activities",
+    PUBLIC_ACTIVITY_FILTERS,
+    signal,
+  );
+
+  // Il palo storico può avere ancora i dati precedenti al multi-palo, che un
+  // visitatore non può elencare: un vuoto da qui non basta a dire che non c'è
+  // niente. Lo dice la strada principale.
+  if (documents.length === 0 && stakeId === LEGACY_DATA_STAKE_ID) {
+    return { kind: "unread" };
+  }
+
+  return { kind: "read", value: toPublicEvents(documents, stakeId), fresh: true };
+}
+
+function mergeStakeEvents(lists: readonly (readonly Event[])[]) {
+  const seen = new Set<string>();
+  const events: Event[] = [];
+
+  for (const list of lists) {
+    for (const event of list) {
+      const key = `${event.stakeId}:${event.id}`;
+
+      if (seen.has(key)) {
+        continue;
+      }
+
+      seen.add(key);
+      events.push(event);
+    }
+  }
+
+  return events.sort((left, right) => left.startDate.localeCompare(right.startDate));
+}
+
+/**
+ * Elenco di più pali da mostrare. Finché un palo uscito dalla cache aspetta il
+ * server l'elenco è provvisorio (`pending`). Alla fine un palo non letto, o
+ * rimasto senza risposta del server, lo lascia `partial`; e se non c'è niente
+ * da mostrare l'esito è «non letto», mai «nessuna attività».
+ */
+function mergeStakeOutcomes(
+  outcomes: readonly PublicReadOutcome<Event[]>[],
+): ListReadResult<Event[]> {
+  const events = mergeStakeEvents(
+    outcomes.flatMap((outcome) => (outcome.status === "unread" ? [] : [outcome.value])),
+  );
+
+  if (outcomes.some((outcome) => outcome.status === "unconfirmed" && outcome.confirmation)) {
+    return {
+      status: "read",
+      value: events,
+      pending: Promise.all(
+        outcomes.map((outcome) =>
+          outcome.status === "unconfirmed" && outcome.confirmation ? outcome.confirmation : outcome,
+        ),
+      ).then(mergeStakeOutcomes),
+    };
+  }
+
+  const partial = outcomes.some((outcome) => outcome.status !== "read");
+
+  if (partial && events.length === 0) {
+    return { status: "unread" };
+  }
+
+  return { status: "read", value: events, partial };
+}
+
 export const eventsService = {
   async listAllEvents(stakeId: string) {
     const snapshot = await getDocsCacheFirst(getActivityCollection(stakeId));
@@ -301,42 +538,15 @@ export const eventsService = {
   async listPublicEvents(stakeId: string) {
     // Cache breve di sessione: la lista pubblica viene richiesta da home,
     // catalogo e dettaglio nella stessa navigazione. Gli admin invalidano
-    // alla scrittura (vedi createEvent/updateEvent/deleteEvent).
-    return cachedFetch(`events:public:${stakeId}`, 60 * 1000, () =>
-      this.listPublicEventsUncached(stakeId),
+    // alla scrittura (vedi createEvent/updateEvent/deleteEvent). Un vuoto non
+    // confermato dal server non ci resta.
+    return cachedFetchConfirmed(publicEventsKey(stakeId), PUBLIC_EVENTS_TTL_MS, () =>
+      listPublicEventsChecked(stakeId),
     );
   },
 
   async listPublicEventsUncached(stakeId: string) {
-    const snapshot = await getDocsCacheFirst(
-      query(
-        getActivityCollection(stakeId),
-        where("isPublic", "==", true),
-        where("isVisible", "==", true),
-      ),
-    );
-
-    if (snapshot.empty && stakeId === LEGACY_DATA_STAKE_ID) {
-      const legacySnapshot = await getDocsCacheFirst(
-        query(collection(db, "events"), where("isPublic", "==", true)),
-      );
-
-      return legacySnapshot.docs
-        .map((document) => mapEvent(document.id, document.data(), LEGACY_DATA_STAKE_ID))
-        .filter((event) => event.isVisible)
-        .filter((event) => event.status !== "draft")
-        .sort((left, right) => left.startDate.localeCompare(right.startDate));
-    }
-
-    const events = snapshot.docs.map((document) =>
-      mapEvent(document.id, document.data(), stakeId),
-    );
-
-    return events
-      .filter((event) => event.isVisible)
-      .filter((event) => event.isPublic)
-      .filter((event) => event.status !== "draft")
-      .sort((left, right) => left.startDate.localeCompare(right.startDate));
+    return (await listPublicEventsChecked(stakeId)).value;
   },
 
   // «Tutta Italia»: le attività pubbliche di ogni palo attivo, in parallelo.
@@ -346,24 +556,46 @@ export const eventsService = {
       return [];
     }
 
-    const lists = await Promise.all(stakeIds.map((stakeId) => this.listPublicEvents(stakeId)));
-    const seen = new Set<string>();
-    const events: Event[] = [];
+    return mergeStakeEvents(
+      await Promise.all(stakeIds.map((stakeId) => this.listPublicEvents(stakeId))),
+    );
+  },
 
-    for (const list of lists) {
-      for (const event of list) {
-        const key = `${event.stakeId}:${event.id}`;
+  /**
+   * Elenco pubblico di un palo per home e catalogo. Se l'SDK non risponde in
+   * circa due secondi legge via REST, e dice «non letto» invece di un elenco
+   * vuoto quando nessuna delle due strade ha risposto. Stessa memoria di
+   * sessione di listPublicEvents.
+   */
+  readPublicEvents(stakeId: string): Promise<PublicReadOutcome<Event[]>> {
+    return publicRead<Event[]>({
+      key: publicEventsKey(stakeId),
+      ttlMs: PUBLIC_EVENTS_TTL_MS,
+      isEmpty: (events) => events.length === 0,
+      primary: () => readPublicEventsFromSdk(stakeId),
+      fallback: (signal) => readPublicEventsFromRest(stakeId, signal),
+      onError: (source, error) => {
+        console.warn(`Attività pubbliche di ${stakeId}: lettura non riuscita (${source}).`, error);
+      },
+    });
+  },
 
-        if (seen.has(key)) {
-          continue;
-        }
+  /** Chiavi di memoria da tenere d'occhio per gli arrivi tardivi di questi pali. */
+  publicEventsKeys(stakeIds: readonly string[]) {
+    return stakeIds.map(publicEventsKey);
+  },
 
-        seen.add(key);
-        events.push(event);
-      }
-    }
-
-    return events.sort((left, right) => left.startDate.localeCompare(right.startDate));
+  /**
+   * «Tutta Italia» per home e catalogo. Un palo che non risponde non ferma gli
+   * altri: l'elenco arriva `partial`. Se non c'è niente da mostrare e manca
+   * anche un solo palo, l'esito è «non letto», mai «nessuna attività». Con la
+   * cache del dispositivo l'elenco arriva subito e `pending` porta la risposta
+   * del server.
+   */
+  async readPublicEventsForStakes(stakeIds: readonly string[]): Promise<ListReadResult<Event[]>> {
+    return mergeStakeOutcomes(
+      await Promise.all(stakeIds.map((stakeId) => this.readPublicEvents(stakeId))),
+    );
   },
 
   async getEventById(stakeId: string, eventId: string, serverOnly = false) {

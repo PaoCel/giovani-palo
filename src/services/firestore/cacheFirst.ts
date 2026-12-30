@@ -180,3 +180,38 @@ export async function getDocsCacheFirst<T = DocumentData>(
   }
   return getDocs(queryRef);
 }
+
+export interface CacheThenServerDocs<T = DocumentData> {
+  snapshot: QuerySnapshot<T>;
+  /**
+   * Solo quando `snapshot` è uscito dalla cache: la stessa query letta dal
+   * server. Si rifiuta se il server non risponde.
+   */
+  server: Promise<QuerySnapshot<T>> | null;
+}
+
+/**
+ * Come getDocsCacheFirst, per chi deve sapere che cosa risponde il server
+ * (elenco pubblico, utils/publicRead.ts): i documenti in cache possono essere
+ * solo una parte di quelli che la query trova sul server, per esempio una sola
+ * attività aperta dal suo link. Chi chiama dipinge subito dalla cache e
+ * aspetta `server` per dire che cosa c'è davvero.
+ *
+ * Non notifica la revalidazione: la risposta del server arriva a chi ha
+ * chiesto, che si aggiorna da sé.
+ */
+export async function getDocsCacheThenServer<T = DocumentData>(
+  queryRef: Query<T>,
+): Promise<CacheThenServerDocs<T>> {
+  try {
+    const cached = await getDocsFromCache(queryRef);
+
+    if (!cached.empty) {
+      return { snapshot: cached, server: isOnline() ? getDocsFromServer(queryRef) : null };
+    }
+  } catch {
+    // Cache non disponibile: lettura normale.
+  }
+
+  return { snapshot: await getDocs(queryRef), server: null };
+}

@@ -2,6 +2,9 @@
 // mostrato a chi non è iscritto (card del catalogo, /activities/:id,
 // /me/activities). Convenzioni in ./parole.ts.
 
+import { ISCRIZIONE } from "./iscrizione.ts";
+import { PAROLE } from "./parole.ts";
+
 export const CATALOGO = {
   titolo: "Attività",
   descrizione: "Apri un'attività per vedere programma, dettagli e iscrizione.",
@@ -40,6 +43,11 @@ export const CATALOGO = {
   legenda:
     "Attività pubbliche dei pali d'Italia. Un palo senza attività pubblicate resta vuoto.",
   caricamento: "Caricamento delle attività.",
+  // Elenco non letto (rete assente, server che non risponde): si propone di
+  // riprovare, mai «nessuna attività». Stesse frasi dell'iscrizione.
+  nonLettoTitolo: ISCRIZIONE.caricamentoTitolo,
+  nonLettoTesto: PAROLE.erroreRete,
+  riprova: ISCRIZIONE.riprova,
   // Stato dell'attività per chi non è iscritto (src/utils/publicEventState.ts).
   // «Iscrizioni chiuse» e «Iscrizioni dal {data}» sono quelle dei momenti.
   iscrizioniAperte: "Iscrizioni aperte",
