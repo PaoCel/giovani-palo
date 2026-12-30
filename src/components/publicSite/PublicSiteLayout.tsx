@@ -39,7 +39,7 @@ function PublicSiteFrame() {
   useEffect(() => {
     const meta = document.querySelector('meta[name="theme-color"]');
     const previousColor = meta?.getAttribute("content");
-    meta?.setAttribute("content", "#005581");
+    meta?.setAttribute("content", "#1b5844");
 
     return () => {
       if (previousColor) {

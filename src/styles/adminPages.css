@@ -78,7 +78,7 @@
 .admin-card__media {
   position: relative;
   aspect-ratio: 3 / 1;
-  background: #9fb8cf center / cover no-repeat;
+  background: var(--theme-primary-tint) center / cover no-repeat;
 }
 
 .admin-card__scene {
@@ -489,7 +489,7 @@ a.admin-row:focus-visible {
   width: 64px;
   height: 64px;
   border-radius: var(--radius-inset);
-  background: #9fb8cf center / cover no-repeat;
+  background: var(--theme-primary-tint) center / cover no-repeat;
 }
 
 .admin-row__scene {

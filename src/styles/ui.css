@@ -67,7 +67,7 @@
 }
 
 .ui-button--ghost:hover {
-  background: var(--info-surface);
+  background: var(--theme-primary-tint);
 }
 
 .ui-button--danger {
@@ -301,7 +301,7 @@
 }
 
 .ui-card--ink .ui-card__subtitle {
-  color: #d6e0ea;
+  color: var(--on-ink-muted);
 }
 
 .ui-card__body {

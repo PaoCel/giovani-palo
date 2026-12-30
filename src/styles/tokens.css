@@ -34,10 +34,10 @@
   --leading-tight: 1.15;
   --leading-body: 1.5;
 
-  /* Colore: blu, ambra, inchiostro e grigi vengono dal tema dell'anno
-     (yearTheme.css). Coppie testo/fondo AA sul tema 2026: bianco su --ink
-     7,9:1, --on-sand su --action-sand 8,4:1, --text-secondary su bianco
-     6,3:1. Vanno rimisurate quando cambia il tema. */
+  /* Colore: primario, accento, inchiostro e grigi vengono dal tema dell'anno
+     (yearTheme.css). Coppie testo/fondo AA sul tema 2027: bianco su --ink
+     8,3:1, --on-sand su --action-sand 9,1:1, --text-secondary su bianco
+     6,4:1. Vanno rimisurate quando cambia il tema. */
   --text-secondary: var(--theme-muted);
   --ink: var(--theme-primary);
   --line: var(--theme-line);
@@ -53,14 +53,16 @@
   --text-body: var(--theme-ink);
   --line-strong: #c9cbcc;
   --line-soft: #efefed;
-  --on-ink-muted: #e5eef7;
+  --on-ink-muted: var(--theme-primary-tint);
   --like-ink: #a61f3b;
   --like-surface: #fcf0f2;
   --like-line: #e7b9c3;
 
-  /* Toni di Notice e Pill: testo e fondo in coppia */
-  --info-ink: var(--theme-primary);
-  --info-surface: var(--theme-primary-tint);
+  /* Toni di Notice e Pill: testo e fondo in coppia. Sono significati, non
+     tema: restano fissi, altrimenti con un tema verde «informazione» e
+     «successo» diventano la stessa pill (2027). */
+  --info-ink: #2b5672;
+  --info-surface: #e4edf4;
   --success-ink: #2d6b56;
   --success-surface: #e3efe9;
   --warning-ink: #7a5416;

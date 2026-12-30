@@ -164,7 +164,7 @@
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: linear-gradient(150deg, #3d7bb0, var(--primary-strong) 70%);
+  background: linear-gradient(150deg, var(--theme-primary-bright), var(--primary-strong) 70%);
   color: #fff;
 }
 
@@ -278,7 +278,7 @@
   padding: 0.875rem 1rem;
   border-radius: 1.125rem;
   background: var(--primary-soft);
-  color: #1d3e5f;
+  color: var(--primary-strong);
   font-size: 0.875rem;
   line-height: 1.45;
 }
@@ -684,7 +684,7 @@
 }
 
 .kid-avatar--blue {
-  background: linear-gradient(135deg, #3d7bb0, var(--primary));
+  background: linear-gradient(135deg, var(--theme-primary-bright), var(--primary));
 }
 
 .kid-avatar--sand {
@@ -977,7 +977,7 @@
   padding: 0.875rem 1rem;
   border-radius: 1.125rem;
   background: var(--primary-soft);
-  color: #1d3e5f;
+  color: var(--primary-strong);
   font-size: 0.875rem;
   line-height: 1.45;
 }
@@ -1739,7 +1739,7 @@
   .flow-summary__media {
     position: relative;
     aspect-ratio: 16 / 9;
-    background: #9fb8cf center / cover no-repeat;
+    background: var(--theme-primary-tint) center / cover no-repeat;
   }
 
   .flow-summary__scene {

@@ -152,7 +152,7 @@
 .public-card__media {
   position: relative;
   aspect-ratio: 16 / 9;
-  background: #9fb8cf center / cover no-repeat;
+  background: var(--theme-primary-tint) center / cover no-repeat;
 }
 
 .public-card__scene,
@@ -280,7 +280,7 @@
 .public-hero__media {
   position: relative;
   min-height: 196px;
-  background: #9fb8cf center / cover no-repeat;
+  background: var(--theme-primary-tint) center / cover no-repeat;
 }
 
 .public-hero__body {

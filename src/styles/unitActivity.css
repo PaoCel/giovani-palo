@@ -8,8 +8,8 @@
 .page.unit-activity {
   /* Variabili del campeggio per la checklist zaino (componente non rifatto):
      prima della fase 1 le dava base.css, poi solo la scheda giovane. */
-  --camp-ink: #1e2a3b;
-  --camp-ink-soft: #4a5768;
+  --camp-ink: var(--theme-ink);
+  --camp-ink-soft: var(--theme-muted);
   --camp-parchment: #f4f5f1;
   --camp-card: #ffffff;
   --camp-amber: var(--action-sand);
@@ -22,7 +22,7 @@
   --camp-line: #e1e3dc;
   --camp-line-strong: #cbcec4;
   --camp-shadow:
-    0 1px 2px rgba(30, 42, 59, 0.04), 0 6px 16px -6px rgba(30, 42, 59, 0.12);
+    0 1px 2px rgba(var(--theme-ink-rgb), 0.04), 0 6px 16px -6px rgba(var(--theme-ink-rgb), 0.12);
   width: min(var(--content-max), calc(100% - 2 * var(--gutter)));
   gap: var(--space-5);
   padding-bottom: var(--space-8);
@@ -63,7 +63,7 @@
 .unit-activity-hero__media {
   position: relative;
   min-height: 160px;
-  background: #9fb8cf center / cover no-repeat;
+  background: var(--theme-primary-tint) center / cover no-repeat;
 }
 
 .unit-activity-hero__scene {
@@ -310,8 +310,8 @@
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: var(--info-surface);
-  color: var(--info-ink);
+  background: var(--theme-primary-tint);
+  color: var(--primary);
   font-size: var(--text-xs);
   font-weight: 800;
 }

@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import * as homeCopy from "../src/copy/home.ts";
 
 // Guardie sul tema dell'anno (`src/styles/yearTheme.css`). L'idea di prodotto:
 // ogni anno cambia il tema dei giovani e si cambia SOLO quel file. Questi test
@@ -262,6 +263,8 @@ const PAIRS = [
   ["--theme-muted", "--theme-surface-soft", "testo secondario su fondo morbido"],
   ["--theme-muted", "--theme-arch", "testo secondario sull'arco"],
   ["--theme-muted", "--theme-primary-tint", "testo secondario sul fondo tenue"],
+  ["--theme-accent", "--theme-primary", "occhiello in accento, testo piccolo, nella testata pubblica"],
+  ["--theme-primary-tint", "--theme-primary", "testo tenue sulle fasce primarie"],
 ];
 
 for (const [foreground, background, what] of PAIRS) {
@@ -376,4 +379,193 @@ test("base.css: la striscia del tema .topbar::before è spenta nella pelle Notte
     switchedOff,
     `${FILE}:${strip[0].line}: .topbar::before usa var(--theme-…) ma manca «html.rn-skin .topbar::before» con content: none o display: none: la Notte dei Record eredita la striscia`,
   );
+});
+
+// ---------------------------------------------------------------------------
+// 7. Le parti del tema che stanno fuori da yearTheme.css
+// ---------------------------------------------------------------------------
+
+// Il colore della barra del browser e della PWA non può leggere una variabile
+// CSS: è scritto a mano in tre posti, che devono seguire --theme-primary.
+const THEME_COLOR_PLACES = [
+  ["index.html", /<meta\s+name="theme-color"\s+content="([^"]*)"/u],
+  ["public/manifest.webmanifest", /"theme_color"\s*:\s*"([^"]*)"/u],
+  ["src/components/publicSite/PublicSiteLayout.tsx", /setAttribute\(\s*"content"\s*,\s*"([^"]*)"/u],
+];
+
+test("il theme-color di index.html, manifest e PublicSiteLayout è --theme-primary", () => {
+  const primary = resolveTheme("--theme-primary").toLowerCase();
+  const offenders = [];
+  for (const [file, pattern] of THEME_COLOR_PLACES) {
+    const found = pattern.exec(read(join(ROOT, file)));
+    if (!found) offenders.push(`${file}: theme-color non trovato: il test non sa dove guardare`);
+    else if (found[1].trim().toLowerCase() !== primary) {
+      offenders.push(`${file} è rimasto indietro: theme-color ${found[1]}, ma --theme-primary è ${primary}`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+// Percorso (assoluto rispetto a public/) del logo dichiarato dal tema.
+function themeLogoPath() {
+  const found = /^url\(\s*["']?(\/[^"')]+)["']?\s*\)$/u.exec(theme["--theme-logo"] ?? "");
+  assert.ok(found, `${THEME_FILE}: --theme-logo non è un url("/…"): «${theme["--theme-logo"]}»`);
+  return found[1];
+}
+
+test("--theme-logo è un PNG in public/ e --theme-logo-ratio è la sua proporzione vera", () => {
+  const logo = themeLogoPath();
+  const file = join(ROOT, "public", logo);
+  assert.ok(existsSync(file), `${THEME_FILE}: --theme-logo punta a public${logo}, che non esiste`);
+  const png = readFileSync(file);
+  // Firma PNG (8 byte), poi il chunk IHDR: larghezza al byte 16, altezza al 20.
+  assert.ok(
+    png.length >= 24 && png.subarray(0, 8).toString("hex") === "89504e470d0a1a0a" && png.toString("latin1", 12, 16) === "IHDR",
+    `public${logo} non è un PNG`,
+  );
+  const [width, height] = [png.readUInt32BE(16), png.readUInt32BE(20)];
+  const declared = /^([\d.]+)\s*(?:\/\s*([\d.]+))?$/u.exec(theme["--theme-logo-ratio"] ?? "");
+  assert.ok(declared, `${THEME_FILE}: --theme-logo-ratio non è leggibile: «${theme["--theme-logo-ratio"]}»`);
+  const stated = Number(declared[1]) / Number(declared[2] ?? 1);
+  const real = width / height;
+  assert.ok(
+    Math.abs(stated - real) / real <= 0.01,
+    `${THEME_FILE}: --theme-logo-ratio = ${theme["--theme-logo-ratio"]} (${stated.toFixed(3)}) ma public${logo} è ${width}×${height} (${real.toFixed(3)})`,
+  );
+});
+
+test("il simbolo di HomePage.tsx (const SYMBOL) esiste in public/", () => {
+  const FILE = "src/pages/public/HomePage.tsx";
+  const found = /const SYMBOL\s*=\s*["'](\/[^"']+)["']/u.exec(read(join(ROOT, FILE)));
+  assert.ok(found, `${FILE}: const SYMBOL non si trova più: il test non sa dove guardare`);
+  assert.ok(existsSync(join(ROOT, "public", found[1])), `${FILE}: SYMBOL punta a public${found[1]}, che non esiste`);
+});
+
+// L'anno buono è quello della cartella del logo: nessun anno fissato qui.
+test("un solo anno: cartelle del tema, link ufficiali e testi seguono l'anno di --theme-logo", () => {
+  const logo = themeLogoPath();
+  const year = /^\/theme-(\d{4})\//u.exec(logo)?.[1];
+  assert.ok(year, `${THEME_FILE}: --theme-logo non sta in /theme-<anno>/: «${logo}»`);
+
+  const folders = occurrences(sourceFiles, /\/theme-(\d{4})\//gu);
+  const links = occurrences(sourceFiles, /\b(\d{4})-youth-(?:theme|album)\b/gu);
+  assert.ok(links.length > 0, "nessun link <anno>-youth-theme / <anno>-youth-album in src/: il test non sa dove guardare");
+  const offenders = [...folders, ...links]
+    .filter(({ groups }) => groups[1] !== year)
+    .map(({ where, match }) => `${where}: ${match}, ma il tema è del ${year}`);
+
+  // I testi si leggono importando il modulo (così i commenti non contano), i
+  // link ufficiali dagli href di THEME_LINKS (gli URL delle notizie hanno l'anno
+  // nello slug).
+  const HOME_PAGE = "src/pages/public/HomePage.tsx";
+  const block = /const THEME_LINKS\s*=\s*\[([\s\S]*?)\]\s*as const;/u.exec(blankComments(read(join(ROOT, HOME_PAGE))));
+  assert.ok(block, `${HOME_PAGE}: THEME_LINKS non si trova più: il test non sa dove guardare`);
+  const hrefs = [...block[1].matchAll(/^\s*href\s*:\s*["'`]([^"'`]*)["'`]/gmu)].map((match) => [`${HOME_PAGE}: href`, match[1]]);
+  assert.ok(hrefs.length > 0, `${HOME_PAGE}: nessun href in THEME_LINKS`);
+
+  const strings = (node, path) =>
+    typeof node === "string" ? [[path, node]] : Object.entries(node ?? {}).flatMap(([key, child]) => strings(child, `${path}.${key}`));
+  const texts = Object.entries(homeCopy).flatMap(([name, exported]) => strings(exported, `src/copy/home.ts: ${name}`));
+  assert.ok(texts.length > 0, "src/copy/home.ts: nessuna stringa esportata");
+
+  let years = 0;
+  for (const [where, text] of [...hrefs, ...texts]) {
+    for (const [written] of text.matchAll(/(?<!\d)20\d{2}(?!\d)/gu)) {
+      years += 1;
+      if (written !== year) offenders.push(`${where} dice ${written}, ma il tema è del ${year} («${text}»)`);
+    }
+  }
+  assert.ok(years > 0, "nessun anno nei link di THEME_LINKS e nei testi di src/copy/home.ts");
+  assert.deepEqual(offenders, []);
+});
+
+// ---------------------------------------------------------------------------
+// 8. I toni di stato sono significati: non seguono il tema
+// ---------------------------------------------------------------------------
+
+// Con il tema verde «info» era diventato identico a «successo»: i quattro toni
+// restano fissi in tokens.css, leggibili e distinguibili fra loro.
+const TOKENS_FILE = "src/styles/tokens.css";
+const TONES = ["info", "success", "warning", "danger"];
+// Gradi di tinta HSL. Valori di oggi: info–success circa 44, warning–danger circa 32.
+const MIN_HUE_GAP = 25;
+
+// Tutte le dichiarazioni di un token (anche ripetute, per esempio in @media).
+function toneValues(name) {
+  const text = blankComments(read(join(ROOT, TOKENS_FILE)));
+  const values = [...text.matchAll(new RegExp(`${name}\\s*:\\s*([^;}]+)`, "gu"))].map((match) => match[1].trim());
+  assert.ok(values.length > 0, `${TOKENS_FILE}: ${name} non è definito`);
+  return values;
+}
+
+const toneRgb = (name) => hexToRgb(toneValues(name).at(-1));
+
+// Tinta HSL in gradi.
+function hue([red, green, blue]) {
+  const max = Math.max(red, green, blue);
+  const delta = max - Math.min(red, green, blue);
+  assert.ok(delta > 0, `rgb(${red}, ${green}, ${blue}) è un grigio: non ha tinta`);
+  let sector;
+  if (max === red) sector = ((green - blue) / delta + 6) % 6;
+  else if (max === green) sector = (blue - red) / delta + 2;
+  else sector = (red - green) / delta + 4;
+  return sector * 60;
+}
+
+test("tokens.css: i toni di stato sono esadecimali fissi, non var(--theme-…)", () => {
+  const offenders = [];
+  for (const name of TONES.flatMap((tone) => [`--${tone}-ink`, `--${tone}-surface`])) {
+    for (const written of toneValues(name)) {
+      if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/iu.test(written)) offenders.push(`${TOKENS_FILE}: ${name} = «${written}», serve un esadecimale fisso`);
+    }
+  }
+  assert.deepEqual(offenders, []);
+});
+
+for (const tone of TONES) {
+  test(`contrasto AA: --${tone}-ink su --${tone}-surface`, () => {
+    const measured = ratio(toneRgb(`--${tone}-ink`), toneRgb(`--${tone}-surface`));
+    assert.ok(measured >= AA_TEXT, `${TOKENS_FILE}: --${tone}-ink su --${tone}-surface: ${measured.toFixed(2)}:1, sotto ${AA_TEXT}:1`);
+  });
+}
+
+test(`tokens.css: i quattro -ink si distinguono per tinta (almeno ${MIN_HUE_GAP} gradi a due a due)`, () => {
+  const offenders = [];
+  TONES.forEach((left, index) => {
+    for (const right of TONES.slice(index + 1)) {
+      const apart = Math.abs(hue(toneRgb(`--${left}-ink`)) - hue(toneRgb(`--${right}-ink`)));
+      const gap = Math.min(apart, 360 - apart);
+      if (gap < MIN_HUE_GAP) offenders.push(`${TOKENS_FILE}: --${left}-ink e --${right}-ink distano ${gap.toFixed(1)} gradi`);
+    }
+  });
+  assert.deepEqual(offenders, []);
+});
+
+// Una review l'ha trovato in base.css: le regole «info» leggevano il colore del
+// tema e col verde «Autorizzazione rifiutata» sembrava un successo.
+test("src/styles: le regole con una classe …--info non prendono il colore dal tema", () => {
+  const PROPS = ["color", "background", "background-color", "background-image", "border-color", "fill", "stroke"];
+  const FROM_THEME = /var\(\s*(?:--theme-|--primary|--ink\s*[,)])/u;
+  const files = stylesCss.filter((path) => !OLD_PALETTE_EXEMPT_FILES.some((name) => path.endsWith(`/${name}`)));
+  let checked = 0;
+  const offenders = [];
+  for (const file of files) {
+    const text = blankComments(read(file));
+    for (const block of text.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+      if (!/\.[\w-]*--info(?![\w-])/u.test(block[1])) continue;
+      checked += 1;
+      let offset = block.index + block[1].length + 1;
+      for (const part of block[2].split(";")) {
+        const at = part.indexOf(":");
+        const prop = part.slice(0, at).trim().toLowerCase();
+        if (at > 0 && PROPS.includes(prop) && FROM_THEME.test(part.slice(at + 1))) {
+          const line = text.slice(0, offset + part.search(/\S/u)).split("\n").length;
+          offenders.push(`${rel(file)}:${line}: ${part.trim().replace(/\s+/gu, " ")} → usa --info-ink / --info-surface`);
+        }
+        offset += part.length + 1;
+      }
+    }
+  }
+  assert.ok(checked >= 3, `regole …--info trovate: ${checked}`);
+  assert.deepEqual(offenders, []);
 });

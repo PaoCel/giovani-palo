@@ -14,29 +14,24 @@ import { formatHomeWhen, monthDay, shortMonth } from "@/utils/publicCatalog";
 import { getPublicEventState, hasEventEnded } from "@/utils/publicEventState";
 import type { Event } from "@/types";
 
-const SYMBOL = "/theme-2026/simbolo-cammina-con-me.png";
+const SYMBOL = "/theme-2027/simbolo-gioisci-in-cristo.png";
 const SOON = ["c1", "c2", "c3", "c1"] as const;
 
 const THEME_LINKS = [
   {
-    href: "https://www.churchofjesuschrist.org/callings/youth/2026-youth-theme?lang=ita",
+    href: "https://www.churchofjesuschrist.org/callings/youth/2027-youth-theme?lang=ita",
     label: HOME.linkTema,
     note: HOME.linkTemaNota,
   },
   {
-    href: "https://notizie.chiesadigesucristo.org/articolo/cammina-con-me-e-il-tema-del-2026-per-i-giovani-santi-degli-ultimi-giorni",
+    href: "https://notizie.chiesadigesucristo.org/articolo/pubblicazione-del-sito-internet-del-tema-dei-giovani-per-il-2027-insieme-al-logo-e-alla-musica",
     label: HOME.linkSala,
     note: HOME.linkSalaNota,
   },
   {
-    href: "https://www.churchofjesuschrist.org/media/music/collections/2026-youth-album?lang=ita",
-    label: HOME.linkAlbum,
-    note: HOME.linkAlbumNota,
-  },
-  {
-    href: "https://assets.churchofjesuschrist.org/6i/q4/6iq40dsqxiqp9unrlkcjmbl792tqcivw3xqjdh47/2026_youth_theme_poster_usletter.pdf",
-    label: HOME.linkPoster,
-    note: HOME.linkPosterNota,
+    href: "https://notizie.chiesadigesucristo.org/articolo/i-dirigenti-presentano-il-tema-per-il-2027-all-evento-mondiale-per-i-giovani-gioisci-in-cristo",
+    label: HOME.linkEvento,
+    note: HOME.linkEventoNota,
   },
 ] as const;
 

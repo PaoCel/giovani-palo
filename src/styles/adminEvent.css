@@ -38,7 +38,7 @@
 .admin-event-hero__media {
   position: relative;
   min-height: 160px;
-  background: #9fb8cf center / cover no-repeat;
+  background: var(--theme-primary-tint) center / cover no-repeat;
 }
 
 .admin-event-hero__scene {

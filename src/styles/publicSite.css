@@ -4,10 +4,10 @@
    sono quelle dell'app, da tokens.css (direzione 3, 11 novembre 2026). */
 
 .pub26 {
-  --theme-logo-max: 360px;
-  --theme-logo-max-auth: 340px;
-  --theme-logo-max-auth-sm: 170px;
-  --theme-mark-bg: var(--theme-primary-tint);
+  --theme-logo-max: 460px;
+  --theme-logo-max-auth: 440px;
+  --theme-logo-max-auth-sm: 220px;
+  --theme-mark-bg: var(--theme-primary);
   --font: var(--theme-font);
   --white: #fff;
   --grey-50: var(--theme-surface-soft);
@@ -29,7 +29,7 @@
 }
 
 @media (max-width: 899px) {
-  .pub26 { --theme-logo-max: 220px; }
+  .pub26 { --theme-logo-max: 260px; }
 }
 
 body:has(.pub26),
@@ -337,7 +337,7 @@ html:has(.pub26) {
 .pub26 .date-tag small { font-size: .78rem; font-weight: 500; text-transform: uppercase; letter-spacing: .06em; }
 .pub26 .card.soon { width: calc(var(--rail-h) * .46); }
 .pub26 .card.soon .media { display: flex; flex-direction: column; justify-content: space-between; padding: 22px; }
-.pub26 .card.soon .media img { width: 56px; height: auto; object-fit: contain; }
+.pub26 .card.soon .media img { width: 56px; height: auto; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(var(--theme-ink-rgb), .18)); }
 .pub26 .card.soon .media span { font-size: 1.6rem; font-weight: 700; line-height: 1.05; }
 .pub26 .card.soon.c1 .media { background: var(--theme-primary-bright); color: var(--white); }
 .pub26 .card.soon.c2 .media { background: var(--theme-accent); color: var(--theme-on-accent); }

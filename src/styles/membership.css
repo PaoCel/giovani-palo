@@ -8,8 +8,8 @@
 .mship-toast,
 .mship-locked,
 .mship-dash-card {
-  --ms-ink: #1e2a3b;
-  --ms-ink-soft: #4a5768;
+  --ms-ink: var(--theme-ink);
+  --ms-ink-soft: var(--theme-muted);
   --ms-paper: #f4f5f1;
   --ms-card: #ffffff;
   --ms-line: #e1e3dc;
@@ -21,7 +21,7 @@
   --ms-blue: var(--primary, var(--primary));
   --ms-blue-soft: var(--primary-soft, rgba(var(--theme-primary-rgb), 0.12));
   --ms-danger: var(--danger, #b14e44);
-  --ms-shadow: 0 1px 2px rgba(30, 42, 59, 0.04), 0 6px 16px -6px rgba(30, 42, 59, 0.12);
+  --ms-shadow: 0 1px 2px rgba(var(--theme-ink-rgb), 0.04), 0 6px 16px -6px rgba(var(--theme-ink-rgb), 0.12);
 }
 
 /* --- Bottoni ---------------------------------------------------------------- */
@@ -160,7 +160,7 @@
 
 .mship-sheet__body {
   margin: 0;
-  color: var(--ms-ink-soft, #4a5768);
+  color: var(--ms-ink-soft, var(--theme-muted));
   font-size: 1rem;
   line-height: 1.5;
 }
@@ -222,7 +222,7 @@
   place-items: center;
   font-size: 0.8125rem;
   font-weight: 800;
-  background: rgba(30, 42, 59, 0.1);
+  background: rgba(var(--theme-ink-rgb), 0.1);
   color: inherit;
 }
 
@@ -609,10 +609,10 @@
 /* Colori degli avatar: stabili per persona (hash dell'uid). Fondo tenue e
    iniziali scure, tutti AA. */
 .mship-avatar--0 { background: var(--sand-soft); color: var(--on-sand-soft); }
-.mship-avatar--1 { background: #dde8f2; color: var(--ink); }
+.mship-avatar--1 { background: var(--theme-primary-tint); color: var(--ink); }
 .mship-avatar--2 { background: var(--success-surface); color: var(--success-ink); }
 .mship-avatar--3 { background: #efe1ea; color: #6d3557; }
-.mship-avatar--4 { background: var(--surface-cool); color: #33495c; }
+.mship-avatar--4 { background: var(--surface-cool); color: var(--theme-ink); }
 .mship-avatar--5 { background: #f5e1d8; color: #7a3b22; }
 
 /* --- Toast con "Annulla" ----------------------------------------------------------- */
@@ -750,7 +750,7 @@
   background: #fff;
   border: 1px solid var(--ms-line);
   border-radius: 22px;
-  box-shadow: 0 1px 2px rgba(30, 42, 59, 0.04), 0 6px 16px -6px rgba(30, 42, 59, 0.12);
+  box-shadow: 0 1px 2px rgba(var(--theme-ink-rgb), 0.04), 0 6px 16px -6px rgba(var(--theme-ink-rgb), 0.12);
   padding: 1rem;
   display: grid;
   gap: 0.75rem;

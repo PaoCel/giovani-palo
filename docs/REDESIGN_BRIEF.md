@@ -34,13 +34,28 @@ browser loggato da dirigente di unità (Roma 5) e nel codice di `main`
 Ogni anno il tema dei giovani cambia, e con lui colori, font e logo dell'app.
 
 - **Un file solo**: `src/styles/yearTheme.css` definisce su `:root` le
-  variabili `--theme-*` (blu primario e sue varianti, ambra, inchiostro,
+  variabili `--theme-*` (primario e sue varianti, accento, inchiostro,
   grigi, superfici, font, logo). Per l'anno nuovo si cambiano quel file e il
   logo in `public/theme-<anno>/`, poi `theme-color` in `index.html` e
-  `theme_color` in `public/manifest.webmanifest`. Le pagine non si toccano.
+  `theme_color` in `public/manifest.webmanifest`.
+- **Cambiano anche i contenuti del tema**, che non stanno nel CSS: titolo,
+  versetto, etichette dei link e credito del logo in `src/copy/home.ts`;
+  simbolo e indirizzi dei link in `src/pages/public/HomePage.tsx`; il
+  `theme-color` scritto in `src/components/publicSite/PublicSiteLayout.tsx`.
+  Se un pezzo resta all'anno prima lo dice `tests/yearTheme.test.mjs`.
+- **Il logo cambia forma ogni anno**: `--theme-logo-ratio` segue il PNG (il
+  test lo confronta col file) e le larghezze `--theme-logo-max*` stanno in cima
+  a `publicSite.css`. Il simbolo va guardato sui tre fondi delle card «In
+  arrivo» e sul riquadro del tema (`--theme-mark-bg`).
+- **I toni di stato non sono del tema**: `--info-*`, `--success-*`,
+  `--warning-*` e `--danger-*` hanno valori fissi in `tokens.css`. Col verde
+  del 2027 «informazione» era diventata uguale a «successo». Per le superfici
+  del marchio (voce attiva, avatar) si usa `--theme-primary-tint`, non `--info-*`.
+- **La cartella dell'anno prima resta in `public/`** per un rilascio: chi ha
+  ancora aperta la versione vecchia continua a chiederla.
 - **I token leggono dal tema**: in `tokens.css` e nel `:root` di `base.css`
   `--primary`, `--primary-strong`, `--ink`, `--heading`, `--text`, `--muted`,
-  `--action-sand`, `--sand-soft`, `--info-ink`, `--line`, `--bg`,
+  `--action-sand`, `--sand-soft`, `--line`, `--bg`,
   `--font-display`, `--font-body` puntano alle `--theme-*`. Le trasparenze si
   scrivono `rgba(var(--theme-primary-rgb), .12)`.
 - **Le forme non sono del tema**: radius, pill, spaziature e ombre restano in

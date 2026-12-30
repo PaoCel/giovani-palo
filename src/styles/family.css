@@ -177,8 +177,8 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-inset);
-  background: var(--info-surface);
-  color: var(--info-ink);
+  background: var(--theme-primary-tint);
+  color: var(--primary);
 }
 
 .family-page .family-reg-room__icon svg,

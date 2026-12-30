@@ -1,4 +1,4 @@
-const CACHE_NAME = "gugd-shell-v56";
+const CACHE_NAME = "gugd-shell-v57";
 const CORE_ASSETS = [
   "/",
   "/manifest.webmanifest",

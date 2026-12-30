@@ -1,4 +1,4 @@
-// Home pubblica (/) e cornice delle pagine pubbliche (tema 2026).
+// Home pubblica (/) e cornice delle pagine pubbliche (tema 2027).
 // Convenzioni in ./parole.ts.
 
 import { PAROLE } from "./parole.ts";
@@ -31,21 +31,18 @@ export const HOME = {
   passo2Come: "anche senza account",
   passo3: "Ritrova",
   passo3Cosa: "iscrizioni, foto e sondaggi nel profilo",
-  temaKicker: "Tema dei giovani 2026",
-  temaTitolo: "Cammina con me",
-  versetto:
-    "«Ecco, il mio spirito è su di te, pertanto giustificherò tutte le tue parole; e le montagne fuggiranno dinanzi a te, e i fiumi devieranno dal loro corso; e tu dimorerai in me e io in te; cammina dunque con me».",
-  versettoCitazione: "Mosè 6:34",
-  versettoBreve: "«…e tu dimorerai in me e io in te; cammina dunque con me».",
-  logoAlt: "Cammina con me, Mosè 6:34 — logo del tema dei giovani 2026",
+  temaKicker: "Tema dei giovani 2027",
+  temaTitolo: "Gioisci in Cristo",
+  versetto: "«Rallegratevi continuamente nel Signore. Di nuovo dico: rallegratevi».",
+  versettoCitazione: "Filippesi 4:4",
+  versettoBreve: "«Rallegratevi continuamente nel Signore».",
+  logoAlt: "Gioisci in Cristo, Filippesi 4:4: logo del tema dei giovani 2027",
   linkTema: "Sito del tema",
-  linkTemaNota: "churchofjesuschrist.org, in italiano",
-  linkSala: "«Cammina con me» è il tema del 2026",
+  linkTemaNota: "Musica, logo e materiali, in italiano",
+  linkSala: "Sito, logo e musica del tema 2027",
   linkSalaNota: "Sala Stampa della Chiesa",
-  linkAlbum: "Album musicale «Cammina con me: 2026»",
-  linkAlbumNota: "churchofjesuschrist.org, in italiano",
-  linkPoster: "Poster con il logo",
-  linkPosterNota: "PDF ufficiale, in italiano",
+  linkEvento: "Evento mondiale per i giovani",
+  linkEventoNota: "Video disponibile dal 16 gennaio 2027",
   palo: "Palo",
   paloTuo: "Il tuo palo",
   principale: "Principale",
@@ -55,6 +52,6 @@ export const HOME = {
   disclaimerForte: "Attività GU GD non è un sito ufficiale",
   disclaimerResto:
     "de La Chiesa di Gesù Cristo dei Santi degli Ultimi Giorni. È uno strumento locale per informazioni, iscrizioni e coordinamento delle attività.",
-  logoCredit: "Logo del tema dei giovani 2026 © Intellectual Reserve, Inc.",
+  logoCredit: "Logo del tema dei giovani 2027 © Intellectual Reserve, Inc.",
   tuaPagina: "La tua pagina",
 } as const;

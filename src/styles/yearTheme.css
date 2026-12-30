@@ -1,5 +1,6 @@
 /* Tema dell'anno: colori, font e logo presi dal tema dei giovani.
-   2026: «Cammina con me» (Mosè 6:34).
+   2027: «Gioisci in Cristo» (Filippesi 4:4). Bianco e verde, con l'oro della
+   porta del tempio nel logo ufficiale.
 
    È l'unico posto in cui stanno questi valori. I token dell'app
    (tokens.css, base.css) e le pagine pubbliche (publicSite.css) leggono da
@@ -10,26 +11,26 @@
    restano in tokens.css. */
 
 :root {
-  --theme-primary: #005581;
-  --theme-primary-strong: #00405f;
-  --theme-primary-bright: #007d9f;
-  --theme-primary-tint: #ddf1f7;
-  /* Stesso blu in terne, per le trasparenze: rgba(var(--theme-primary-rgb), .12) */
-  --theme-primary-rgb: 0, 85, 129;
-  --theme-accent: #fcb448;
-  --theme-accent-tint: #feecd1;
-  --theme-accent-rgb: 252, 180, 72;
-  --theme-on-accent: #1d2a33;
+  --theme-primary: #1b5844;
+  --theme-primary-strong: #123f30;
+  --theme-primary-bright: #2a7f60;
+  --theme-primary-tint: #e2f0e9;
+  /* Stesso verde in terne, per le trasparenze: rgba(var(--theme-primary-rgb), .12) */
+  --theme-primary-rgb: 27, 88, 68;
+  --theme-accent: #e6c15a;
+  --theme-accent-tint: #f8efd2;
+  --theme-accent-rgb: 230, 193, 90;
+  --theme-on-accent: #1f2420;
   /* Testo su fondo chiaro dell'accento (AA su --theme-accent-tint) */
-  --theme-on-accent-tint: #6b5314;
-  --theme-arch: #e6f5f7;
-  --theme-ink: #1d2a33;
-  --theme-ink-rgb: 29, 42, 51;
-  --theme-muted: #5f6163;
-  --theme-line: #e2e2e0;
+  --theme-on-accent-tint: #665012;
+  --theme-arch: #f0f5f1;
+  --theme-ink: #1f2420;
+  --theme-ink-rgb: 31, 36, 32;
+  --theme-muted: #5a615c;
+  --theme-line: #e1e4e0;
   --theme-surface: #ffffff;
-  --theme-surface-soft: #f7f7f6;
+  --theme-surface-soft: #f7f9f6;
   --theme-font: "Roboto", "Helvetica Neue", Arial, sans-serif;
-  --theme-logo: url("/theme-2026/logo-cammina-con-me-ita.png");
-  --theme-logo-ratio: 1200 / 1390;
+  --theme-logo: url("/theme-2027/logo-gioisci-in-cristo-ita.png");
+  --theme-logo-ratio: 1200 / 801;
 }
