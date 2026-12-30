@@ -16,7 +16,7 @@ blocked_by: ["decisione: Paolo fa il collaudo con docs/COLLAUDO_DEMO.md e dice q
 branch:
 worktree:
 session:
-stopped_at: "Demo pronta il 2026-12-05: staging allineato a main (rules, indici, 45 functions, hosting b19e02f), secret Spotify su staging, seed con alias +ruolo e Gran galà con playlist in bozza, registrazione riaperta (solo email)"
+stopped_at: "Hosting della demo a 5b35b72 dal 2026-12-30 (service worker v58, tema 2027, registrazione ancora aperta). Demo pronta il 2026-12-05: staging allineato a main (rules, indici, 45 functions, hosting b19e02f), secret Spotify su staging, seed con alias +ruolo e Gran galà con playlist in bozza, registrazione riaperta (solo email)"
 next: "Paolo: Spotify (User Management e redirect demo), poi la scaletta di docs/COLLAUDO_DEMO.md; a fine prova richiudere la registrazione (Identity Platform + VITE_DEMO_SIGNUP_OPEN + hosting)"
 verified: "2026-12-05: test emulatore demoSeedContent verde e multiStakeIsolation 151/151, seed da CLI con bozza sugli emulatori; su staging da utenti veri (custom token, REST): admin vede la bozza playlist-gala, spotifyConnect status none e start con redirect demo, rules 200 sulle proprie iscrizioni e 403 su quelle altrui, ragazzo12 non vede la bozza; pagina /login della demo nel browser con Crea un account e senza Google. Non provati: login con password, mail reali, Spotify vero (li fa Paolo)"
 links: [docs/COLLAUDO_DEMO.md, docs/MULTI_PALO_DEMO.md]

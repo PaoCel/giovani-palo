@@ -1,7 +1,7 @@
 ---
 id: gugd-caricamento
 title: "Elenco attività: scheletro, strada di riserva e «Riprova»"
-status: in-progress
+status: done
 impact: 3
 urgency: 3
 effort: M
@@ -13,13 +13,13 @@ started_at: 2026-12-30
 touched: 2026-12-30
 due:
 blocked_by: []
-branch: task/gugd-caricamento
-session: a64eb0ce-bdef-4b63-922d-f6518db3e4ff
-stopped_at: "Pronto sul branch: scheletro, strada di riserva e «Riprova», con tutti i rilievi delle due review sistemati e riprovati; niente merge né deploy"
-next: "Conferma di Paolo, poi squash merge in main e deploy solo hosting (service worker v58, in produzione c'è v57); dopo, demo.gugditalia.it una volta sola con tema 2027 e caricamento"
-verified: "Sul branch, non in produzione. tsc 0; node --test 2218 prove, 2209 passate, 0 fallite, 9 saltate; vite build 0. Chrome sulla build servita in locale (letture pubbliche di produzione): 24 casi su home e catalogo fra rete normale, canale bloccato, IndexedDB occupata, tutto bloccato, «Riprova», cache piena e cache con la sola attività passata; mai «nessuna attività» né «0 attività» a lettura non riuscita. Safari nel simulatore iPhone: normale, canale bloccato e tutto muto, più 4 giri alternati con la versione online (falso vuoto 4 su 4 prima, 0 su 4 dopo, tempi alla pari). Emulatori con le rules vere: publicListLoading.mjs 7 gruppi su 7, due pali con il palo scelto assente dalla cache, 32 controlli su 32 con tre ruoli. Prove scritte da un altro agente, controllate con le mutazioni. Non provato: Safari su Mac, telefono vero, PWA installata con il service worker, App Check."
+branch:
+session:
+stopped_at: "In produzione e sulla demo dal 2026-12-30 (solo hosting, da 5b35b72, service worker v58)"
+next: ""
+verified: "In produzione e sulla demo dal 2026-12-30, da 5b35b72. Dal vivo su gugditalia.it (Chrome, prima visita): normale 0,5-0,6 s a linea stabile, canale bloccato 2,6-3,5 s, IndexedDB occupata 2,4 s, tutto muto avviso a 8,3 s, «Riprova» funzionante, cache senza rete con avviso; mai un falso vuoto. Demo: normale, canale bloccato e tutto muto, profilo con la v54 passato alla v58, home, catalogo e login senza errori. Prima del rilascio: tsc 0; node --test 2218 prove, 2209 passate, 0 fallite, 9 saltate; vite build 0. Chrome sulla build servita in locale (letture pubbliche di produzione): 24 casi su home e catalogo fra rete normale, canale bloccato, IndexedDB occupata, tutto bloccato, «Riprova», cache piena e cache con la sola attività passata; mai «nessuna attività» né «0 attività» a lettura non riuscita. Safari nel simulatore iPhone: normale, canale bloccato e tutto muto, più 4 giri alternati con la versione online (falso vuoto 4 su 4 prima, 0 su 4 dopo, tempi alla pari). Emulatori con le rules vere: publicListLoading.mjs 7 gruppi su 7, due pali con il palo scelto assente dalla cache, 32 controlli su 32 con tre ruoli. Prove scritte da un altro agente, controllate con le mutazioni. Non provato: Safari su Mac, telefono vero, PWA installata con il service worker, App Check."
 links: []
-done_at:
+done_at: 2026-12-30
 ---
 
 ## Contesto
