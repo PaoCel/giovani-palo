@@ -1,7 +1,7 @@
 ---
 id: gugd-tema-2027
 title: "Tema 2027 «Gioisci in Cristo» su tutta l'app"
-status: needs-paolo
+status: done
 impact: 2
 urgency: 3
 effort: M
@@ -12,15 +12,15 @@ opened: 2026-12-30
 started_at: 2026-12-30
 touched: 2026-12-30
 due: 2027-01-16
-blocked_by: ["conferma di Paolo: pubblicare in produzione"]
-branch: task/gugd-tema-2027
-worktree: .claude/worktrees/gugd-tema-2027
+blocked_by: []
+branch:
+worktree:
 session: a64eb0ce-bdef-4b63-922d-f6518db3e4ff
-stopped_at: "Tema completo sul branch, collaudato e rivisto; manca solo la pubblicazione"
-next: "Con la conferma: merge in main, build, deploy del solo hosting (SW v57), controllo del bundle su gugditalia.it e web.app, poi rimuovere worktree e branch"
-verified: "30/12: tsc e build verdi, suite client 2023 verdi e 9 saltati; 46 schermate a 390 e 46 a 1440 prima degli ultimi ritocchi agli stati informativi, quelli visti a parte, tutti i ruoli sugli emulatori, nessuno sbordo; playlist chiara e scura, Stanze e creazione rapida viste a parte; review di un altro modello PASS WITH CONCERNS, rilievi corretti; bundle online uguale alla build di main. Non visti: Safari iOS, firma del genitore con un link valido"
+stopped_at: "Online dal 30/12: hosting da main 8c6692f, service worker v57"
+next: "Al prossimo rilascio togliere public/theme-2026/"
+verified: "30/12: tsc e build verdi, suite client 2023 verdi e 9 saltati; 46 schermate a 390 e 46 a 1440 prima degli ultimi ritocchi agli stati informativi, quelli visti a parte, tutti i ruoli sugli emulatori, nessuno sbordo; playlist chiara e scura, Stanze e creazione rapida viste a parte; review di un altro modello PASS WITH CONCERNS, rilievi corretti; bundle online uguale alla build di main. Dopo il deploy: bundle, CSS e loghi serviti da gugditalia.it e web.app identici alla build, pagine pubbliche live a 390, 768 e 1440 senza errori, home vista in Safari sul simulatore iPhone. Non visti: aree con login in produzione, firma del genitore con un link valido"
 links: ["https://www.churchofjesuschrist.org/callings/youth/2027-youth-theme?lang=ita"]
-done_at:
+done_at: 2026-12-30
 ---
 
 ## Contesto
